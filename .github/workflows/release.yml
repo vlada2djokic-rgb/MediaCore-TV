@@ -1,0 +1,50 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  # The same checks as on main, with the player on an emulator. Nothing is published when they fail.
+  check:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/android.yml
+  release:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Test and build
+        env:
+          KEYSTORE_BASE64: ${{ secrets.MEDIACORE_KEYSTORE_BASE64 }}
+          MEDIACORE_STORE_PASSWORD: ${{ secrets.MEDIACORE_STORE_PASSWORD }}
+          MEDIACORE_KEY_ALIAS: ${{ secrets.MEDIACORE_KEY_ALIAS }}
+          MEDIACORE_KEY_PASSWORD: ${{ secrets.MEDIACORE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf %s "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export MEDIACORE_KEYSTORE="$RUNNER_TEMP/release.jks"
+          fi
+          ./gradlew --no-daemon :provider:test testDebugUnitTest assembleRelease
+          rm -f "$RUNNER_TEMP/release.jks"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNED: ${{ secrets.MEDIACORE_KEYSTORE_BASE64 != '' }}
+        run: |
+          apk="MediaCore-TV-${GITHUB_REF_NAME#v}.apk"; extra=()
+          if [ "$SIGNED" != true ]; then apk="MediaCore-TV-${GITHUB_REF_NAME#v}-test.apk"; extra=(--prerelease); fi
+          cp build/outputs/apk/release/*.apk "$apk"
+          certs=$("$ANDROID_HOME"/build-tools/35.0.0/apksigner verify --print-certs "$apk"); echo "$certs"
+          # Televisions accept an update only with the same certificate, so a release with another key must not go out.
+          if [ "$SIGNED" = true ] && ! grep -q c1d9fc9280944421edfe785160363637 <<< "$certs"; then echo "::error::The APK is signed with a different key. Check the four MEDIACORE secrets."; exit 1; fi
+          sha256sum "$apk" | tee "$apk.sha256"
+          gh release create "$GITHUB_REF_NAME" "$apk" "$apk.sha256" --repo "$GITHUB_REPOSITORY" --title "MediaCore TV ${GITHUB_REF_NAME#v}" --notes-file RELEASE.md "${extra[@]}"

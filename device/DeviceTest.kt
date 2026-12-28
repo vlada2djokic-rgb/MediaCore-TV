@@ -17,13 +17,33 @@ class DeviceTest {
     private val c = InstrumentationRegistry.getInstrumentation().targetContext
     private fun seen(id: String, time: Long) = Seen(Entry("Naslov $id", "https://a.b/$id", Kind.VIDEO, "Autor", "", 600, ""), 60_000, 600_000, time)
 
+    @Test fun childNeedsThePin() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            Pin.set("1234")
+            assertTrue(Pin.exists); assertFalse(Pin.check("1111")); assertTrue(Pin.check("1234"))
+            val adult = Profiles.current
+            val child = Profiles.add(true)
+            Profiles.approve(child, Entry("Kanal", "https://www.youtube.com/channel/UC1", Kind.CHANNEL, "", ""))
+            assertFalse("another adult is watching", Profiles.locked(adult))
+            Profiles.enter(child)
+            assertTrue(Profiles.locked(adult)); assertEquals(listOf("Početna", "Moj program"), Nav.tabs.map { it.name }); assertEquals(1, Program.feeds().size)
+            Profiles.watched(60 * 60_000L); assertTrue("an hour a day", Profiles.out); Profiles.extend(); assertFalse(Profiles.out)
+            repeat(5) { assertFalse(Pin.check("0000")) }
+            assertFalse("has to wait", Pin.check("1234"))
+            Profiles.enter(adult); Profiles.remove(child)
+            assertEquals(listOf(adult), Profiles.all)
+        }
+        c.getSharedPreferences("app", 0).edit().clear().commit()
+    }
+    @Test fun codeForThePhoneIsDrawn() = qr("http://192.168.1.20:8765/#k=abcdefghijklmnopqrstuvwxyz").let { assertTrue(it.width > 20); assertEquals(it.width, it.height) }
+
     @Test fun startedVideosAppearOnTheHomeScreen() {
         assumeTrue("no television provider", runCatching { HomeRow.known(c) }.isSuccess)
         HomeRow.write(c, emptyList())
         HomeRow.write(c, listOf(seen("1", 1000), seen("2", 2000)))
-        assertEquals(setOf("https://a.b/1", "https://a.b/2"), HomeRow.known(c).keys)
+        assertEquals(setOf("|https://a.b/1", "|https://a.b/2"), HomeRow.known(c).keys)
         HomeRow.write(c, listOf(seen("1", 3000)))
-        assertEquals("https://a.b/1" to 3000L, HomeRow.known(c).entries.single().let { it.key to it.value.time })
+        assertEquals("|https://a.b/1" to 3000L, HomeRow.known(c).entries.single().let { it.key to it.value.time })
         // The person removes the item on the home screen.
         c.contentResolver.update(ContentUris.withAppendedId(Row.CONTENT_URI, HomeRow.known(c).values.single().row), ContentValues().apply { put(Row.COLUMN_BROWSABLE, 0) }, null, null)
         if (!HomeRow.known(c).values.single().visible) {
@@ -32,7 +52,9 @@ class DeviceTest {
             HomeRow.write(c, listOf(seen("1", 4000)))
             assertTrue("played again", HomeRow.known(c).values.single().visible)
         }
-        HomeRow.write(c, emptyList())
+        HomeRow.write(c, listOf(seen("3", 1)), "ana", listOf("", "ana"))
+        assertEquals("other profiles stay", setOf("|https://a.b/1", "ana|https://a.b/3"), HomeRow.known(c).keys)
+        HomeRow.write(c, emptyList(), "", listOf(""))
         assertTrue(HomeRow.known(c).isEmpty())
     }
 }

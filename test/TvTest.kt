@@ -121,6 +121,34 @@ class TvTest {
         assertTrue(ok("https://youtu.be/1", Kind.RADIO).isFailure)
     }
 
+    @Test fun profilesSurviveSaving() {
+        val p = Profile("ab12", "Čarna", true, 90)
+        assertEquals(p, JSONObject(p.json().toString()).profile())
+    }
+    @Test fun watchingTimeStartsAgainEveryDay() {
+        val d = Day("2026-12-29", used = 50 * 60_000L)
+        assertEquals(10 * 60_000L, d.left(60)); assertEquals(0L, d.left(30)); assertNull("no limit", d.left(0))
+        assertEquals(40 * 60_000L, d.copy(extra = 30 * 60_000L).left(60))
+        assertEquals(60 * 60_000L, d.on("2026-12-30").left(60)); assertSame(d, d.on("2026-12-29"))
+    }
+    @Test fun pinIsNotReadable() {
+        val a = Pin.hash("1234", "so")
+        assertEquals(64, a.length); assertEquals(a, Pin.hash("1234", "so")); assertNotEquals(a, Pin.hash("1235", "so")); assertNotEquals(a, Pin.hash("1234", "druga"))
+    }
+    @Test fun programTakesFromEverySourceWithoutRepeating() {
+        val a = (1..6).map { entry("a$it") }
+        val b = (1..3).map { entry("b$it") } + a[0]
+        val given = mutableSetOf(a[1].url)
+        val out = blend(listOf(a, b), given, kotlin.random.Random(1))
+        assertEquals(8, out.size); assertEquals(8, out.map { it.url }.toSet().size); assertFalse("already watched", a[1].url in out.map { it.url })
+        assertTrue("mixed", out.take(4).map { it.url.substringAfterLast('/')[0] }.toSet().size == 2)
+        assertTrue(blend(listOf(a, b), given, kotlin.random.Random(2)).isEmpty())
+    }
+    @Test fun programRespectsTheLength() {
+        assertTrue(fits(entry("1", seconds = 300), 1)); assertFalse(fits(entry("1", seconds = 3000), 1)); assertFalse("live", fits(entry("1", seconds = -1), 1))
+        assertTrue(fits(entry("1", seconds = 3000), 2)); assertFalse(fits(entry("1", seconds = 300), 2)); assertTrue(fits(entry("1", seconds = -1), 0))
+    }
+
     @Test fun heldArrowMovesFaster() = assertEquals(listOf(10_000L, 30_000L, 60_000L), listOf(0, 6, 16).map(::step))
     @Test fun time() = assertEquals(listOf("0:00", "1:05", "1:01:01"), listOf(0L, 65_000L, 3_661_000L).map(::clock))
     @Test fun largePictureHasAKnownAddress() {

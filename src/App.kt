@@ -16,7 +16,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         app = this
-        Store.load(getSharedPreferences("tv", 0))
+        Profiles.load()
         Phones.start(this)
     }
     companion object {
@@ -56,6 +56,9 @@ object Store {
     var autoplay by mutableStateOf(true); private set
     /** What to skip: 0 nothing, 1 advertising, 2 also openings and endings. */
     var skip by mutableStateOf(1); private set
+    /** Length of the videos in the program and the sources that are left out. */
+    var length by mutableStateOf(0); private set
+    var muted by mutableStateOf(setOf<String>()); private set
 
     fun load(from: SharedPreferences) {
         prefs = from
@@ -70,6 +73,8 @@ object Store {
         subtitles = prefs.getString("subtitles", "")!!
         autoplay = prefs.getBoolean("autoplay", true)
         skip = prefs.getInt("skip", 1)
+        length = prefs.getInt("length", 0)
+        muted = prefs.getStringSet("muted", emptySet())!!.toSet()
     }
     private fun put(name: String, value: JSONArray) = prefs.edit().putString(name, value.toString()).apply()
     private fun List<Entry>.array() = JSONArray(map { it.json() })
@@ -109,6 +114,9 @@ object Store {
     fun chooseAutoplay(on: Boolean) { autoplay = on; prefs.edit().putBoolean("autoplay", on).apply() }
 
     fun chooseSkip(level: Int) { skip = level; prefs.edit().putInt("skip", level).apply() }
+
+    fun chooseLength(i: Int) { length = i; prefs.edit().putInt("length", i).apply() }
+    fun mute(id: String) { muted = if (id in muted) muted - id else muted + id; prefs.edit().putStringSet("muted", muted).apply() }
 
     val defaults = listOf(
         Topic("Muzički spotovi", "official music video"),

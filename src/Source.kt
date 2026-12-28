@@ -116,6 +116,9 @@ object Shelves {
     private val known = HashMap<String, Shelf>()
     fun of(t: Topic): Shelf = known.getOrPut("${t.source}:${t.query}") { Shelf("${t.source}:${t.query}", t.title, t) { Source.find(t.source, t.query).items.forScreen() } }
 
+    /** The newest videos of one channel. */
+    fun channel(c: Entry): Shelf = known.getOrPut("channel:${c.url}") { Shelf("channel:${c.url}", c.title) { Source.open(c).items.forScreen() } }
+
     /** Loads the rows that had no answer, for example because the television started before its network. */
     fun retry() = known.values.filter { it.failed }.forEach { it.fill() }
 

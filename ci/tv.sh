@@ -26,12 +26,25 @@ kill -0 "$pid" || { tail -40 emulator.log; exit 1; }
 timeout 120 adb install -r build/outputs/apk/release/*.apk
 shot() { adb exec-out screencap -p > "tv-$api-$1.png" || true; }
 say() { echo "::notice title=Android TV API $api::$1"; }
+# Tests of parts that exist only on a television: its home screen row, profiles and the code for the phone.
+log_now=device.log
+for f in check/debug/*.apk check/androidTest/debug/*.apk; do timeout 120 adb install -r "$f"; done
+timeout 120 adb shell am instrument -w rs.mediacore.tv.check/androidx.test.runner.AndroidJUnitRunner > device.log 2>&1 || true
+cat device.log
+grep -q '^OK (' device.log || { echo "::error title=Android TV API $api::$(grep -m3 -E '^[0-9]+\)|Error|Exception|failed' device.log | tr -d '\r' | tr '\n' ' ')"; exit 1; }
+say "Device tests: $(grep -m1 '^OK (' device.log | tr -d '\r')$(grep -q 'assumption' device.log && echo ', one skipped')"
+adb uninstall rs.mediacore.tv.check; adb uninstall rs.mediacore.tv
+log_now=emulator.log
 adb logcat -c || true
 adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -n $app/rs.mediacore.tv.Main
 for i in $(seq 1 45); do adb logcat -d -s MediaCoreTV:V | grep -qE 'Row YouTube:.*: [1-9]' && break; sleep 2; done
 sleep 4
 shot home
 say "Rows: $(adb logcat -d -s MediaCoreTV:V | grep -c 'Row YouTube:' || true). First: $(adb logcat -d -s MediaCoreTV:V | grep -m1 -o 'Row YouTube:.*' | tr -d '\r' || true)"
+adb forward tcp:8765 tcp:8765
+hello=$(curl -s -m 10 http://127.0.0.1:8765/hello || true)
+curl -s -m 10 http://127.0.0.1:8765/ | grep -q 'id="search"' && grep -q session <<< "$hello" || { echo "::error title=Android TV API $api::The page for the phone does not open."; exit 1; }
+say "The page for the phone opens."
 adb shell input keyevent 23
 playing=
 for i in $(seq 1 20); do

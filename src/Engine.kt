@@ -46,8 +46,18 @@ object Queue {
     val current get() = items.getOrNull(index)
     /** Where the first item starts, or -1 to continue where it stopped the last time. */
     private var from = -1L
-    fun set(all: List<Entry>, at: Int, start: Long = -1) { items = all; index = at.coerceIn(0, maxOf(0, all.size - 1)); from = start }
+    fun set(all: List<Entry>, at: Int, start: Long = -1) { program = null; items = all; index = at.coerceIn(0, maxOf(0, all.size - 1)); from = start }
     fun from() = from.also { from = -1 }
+    /** A program adds new items before the last ones are played. */
+    var program by mutableStateOf<Program?>(null); private set
+    private var loading = false
+    fun program(p: Program, first: List<Entry>) { set(first, 0); program = p }
+    fun refill() {
+        val p = program ?: return
+        if (loading || items.size - index > 3) return
+        loading = true
+        App.scope.launch { try { val more = p.more(); if (program === p) items = items + more } finally { loading = false } }
+    }
     fun move(by: Int): Boolean { val to = index + by; if (to !in items.indices) return false; index = to; return true }
 }
 
@@ -82,7 +92,7 @@ fun choose(play: List<Pipes.Choice>, save: List<Pipes.Choice>, kind: String, qua
 /** Plays the queue. It lives only while the player is on the screen, so nothing plays in the background. */
 @OptIn(UnstableApi::class)
 class Engine(private val context: Context, private val scope: CoroutineScope, private val finish: () -> Unit) : Player.Listener {
-    enum class State { LOADING, PLAYING, OFFLINE, FAILED }
+    enum class State { LOADING, PLAYING, OFFLINE, FAILED, TIME }
     var state by mutableStateOf(State.LOADING); private set
     /** Why the item cannot be played. */
     var reason by mutableStateOf(""); private set
@@ -124,13 +134,27 @@ class Engine(private val context: Context, private val scope: CoroutineScope, pr
     private var attempts = 0
     private var separate = false
     private var closed = false
+    /** Playback time that is not yet counted for the daily limit. */
+    private var spent = 0L
+    private fun count() { Profiles.watched(spent); spent = 0 }
+    /** A parent allowed more time. */
+    fun resume() { val at = position; if (state == State.TIME) load(if (at > 0 || length > 0) at else Store.at(item?.url.orEmpty())) }
+    /** When a key was last pressed. */
+    var touched = android.os.SystemClock.elapsedRealtime()
+    private val asleep get() = android.os.SystemClock.elapsedRealtime() - touched > 3 * 3600_000
 
     init {
         player.addListener(this)
         scope.launch {
             var ticks = 0
+            var last = android.os.SystemClock.elapsedRealtime()
             while (!closed) {
                 delay(500)
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (playing) spent += now - last
+                last = now
+                // Not every half second: each entry is written to the storage.
+                if (spent >= 10_000) { count(); if (Profiles.out) { remember(); position = player.currentPosition; job?.cancel(); player.stop(); state = State.TIME } }
                 if (state != State.PLAYING) continue
                 position = player.currentPosition
                 buffered = player.bufferedPosition
@@ -144,6 +168,7 @@ class Engine(private val context: Context, private val scope: CoroutineScope, pr
     /** @param at where to start, or -1 to continue where the item stopped the last time */
     fun start(at: Long = -1) {
         val e = Queue.current ?: return finish()
+        Queue.refill()
         attempts = 0
         separate = false
         media = null
@@ -158,6 +183,7 @@ class Engine(private val context: Context, private val scope: CoroutineScope, pr
         length = 0
         buffered = 0
         val from = Queue.from()
+        if (Profiles.out) { position = 0; job?.cancel(); player.stop(); state = State.TIME; return }
         load(if (at >= 0) at else if (from >= 0) from else Store.at(e.url))
     }
 
@@ -220,7 +246,7 @@ class Engine(private val context: Context, private val scope: CoroutineScope, pr
     }
 
     /** Loads the same item again at the same place, after a change of quality or subtitles. */
-    fun reload() { attempts = 0; remember(); load(if (live) 0 else player.currentPosition) }
+    fun reload() { if (state == State.TIME) return; attempts = 0; remember(); load(if (live) 0 else player.currentPosition) }
 
     private fun failed(x: Throwable) {
         android.util.Log.w("MediaCoreTV", "Playback failed", x)
@@ -239,7 +265,7 @@ class Engine(private val context: Context, private val scope: CoroutineScope, pr
     fun retry() { attempts = 0; load(position) }
 
     override fun onPlayerError(error: PlaybackException) = failed(error)
-    override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
+    override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying; if (isPlaying && state == State.TIME) player.pause() }
     override fun onVideoSizeChanged(v: VideoSize) { if (v.height > 0) { ratio = v.width * v.pixelWidthHeightRatio / v.height; height = v.height } }
     override fun onCues(group: CueGroup) { cues = group.cues.mapNotNull { it.text?.toString() }.joinToString("\n").trim() }
     override fun onPlaybackStateChanged(s: Int) {
@@ -247,15 +273,18 @@ class Engine(private val context: Context, private val scope: CoroutineScope, pr
         if (s == Player.STATE_READY) attempts = 0
         if (s == Player.STATE_ENDED) {
             item?.let { Store.seen(Seen(it, length, length)) }
-            if (Store.autoplay && Queue.move(1)) start() else finish()
+            // Nobody has touched the remote for three hours.
+            if (!asleep && (Store.autoplay || Queue.program != null) && Queue.move(1)) start() else finish()
         }
     }
 
-    fun toggle() { if (state == State.FAILED) retry() else if (player.playWhenReady) { player.pause(); remember() } else player.play() }
+    fun toggle() { if (state == State.TIME) return; if (state == State.FAILED) retry() else if (player.playWhenReady) { player.pause(); remember() } else player.play() }
     fun seek(to: Long) { if (live) return; val at = to.coerceIn(0, maxOf(0, length - 1000)); position = at; player.seekTo(at) }
     fun next() { remember(); if (Queue.move(1)) start() }
     /** The first press returns to the beginning, the second one goes to the previous item. */
     fun previous() { if (!live && player.currentPosition > 8000) seek(0) else { remember(); if (Queue.move(-1)) start() } }
+    /** Goes to a later item of the same queue. */
+    fun ahead(by: Int) { remember(); if (Queue.move(by)) start() }
     fun jump(all: List<Entry>, at: Int, from: Long = -1) { remember(); Queue.set(all, at, from); start() }
     fun changeSpeed(s: Float) { speed = s; player.setPlaybackSpeed(s) }
 
@@ -277,6 +306,7 @@ class Engine(private val context: Context, private val scope: CoroutineScope, pr
     fun close(): Long {
         val at = if (state == State.PLAYING) player.currentPosition else position
         remember()
+        count()
         closed = true
         job?.cancel()
         session.release()

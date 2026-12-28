@@ -57,6 +57,10 @@ class PlayerActivity : ComponentActivity() {
     companion object {
         /** The player on the screen, for the phone. */
         var open: Engine? = null; private set
+        private const val MORE = "Još 30 minuta"
+        /** Keys that Android would otherwise give to the player itself. */
+        private val media = listOf(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP, KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_HEADSETHOOK)
     }
     private var engine by mutableStateOf<Engine?>(null)
     /** Buttons are visible. */
@@ -110,6 +114,14 @@ class PlayerActivity : ComponentActivity() {
         val e = engine ?: return super.dispatchKeyEvent(event)
         val down = event.action == KeyEvent.ACTION_DOWN
         val once = down && event.repeatCount == 0
+        e.touched = android.os.SystemClock.elapsedRealtime()
+        // Only the message about the time is on the screen, and its digits.
+        if (e.state == Engine.State.TIME) {
+            if (event.keyCode in media) return true
+            if (event.keyCode != KeyEvent.KEYCODE_BACK && event.keyCode != KeyEvent.KEYCODE_ESCAPE) return super.dispatchKeyEvent(event)
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) { if (menu.isNotEmpty()) menu = "" else finish() }
+            return true
+        }
         when (event.keyCode) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.KEYCODE_SPACE -> { if (once) { e.toggle(); show() }; return true }
             KeyEvent.KEYCODE_MEDIA_PLAY -> { if (once) { e.player.play(); show() }; return true }
@@ -166,10 +178,21 @@ class PlayerActivity : ComponentActivity() {
                         }
                     }
                 }
+                Engine.State.TIME -> Column(Modifier.fillMaxSize().background(back), Arrangement.Center, Alignment.CenterHorizontally) {
+                    CompositionLocalProvider(LocalPage provides remember(menu) { Page("time", over = true) }) {
+                        Icon(Icons.Timer, null, Modifier.size(64.dp), tint = accent)
+                        Text("Za danas je dosta gledanja", Modifier.padding(top = 18.dp), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                        Text("Vidimo se sutra!", Modifier.padding(top = 6.dp, bottom = 26.dp), color = muted, style = MaterialTheme.typography.titleMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Knob("leave", Icons.Back, "Izađi", first = true) { finish() }
+                            Knob("more", Icons.Lock, "Još 30 minuta") { menu = MORE }
+                        }
+                    }
+                }
                 Engine.State.OFFLINE -> Text("Nema interneta. Nastavlja se kad se veza vrati.", Modifier.background(Color(0xd9141518), RoundedCornerShape(16.dp)).padding(26.dp, 18.dp), style = MaterialTheme.typography.titleMedium)
                 else -> if (e.buffering || e.state == Engine.State.LOADING) CircularProgressIndicator(Modifier.size(58.dp), color = paper, strokeWidth = 5.dp)
             }
-            val visible = e.state != Engine.State.FAILED
+            val visible = e.state != Engine.State.FAILED && e.state != Engine.State.TIME
             AnimatedVisibility(e.skipped != null && !controls && target < 0, Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = 48.dp), fadeIn(), fadeOut()) {
                 Column(Modifier.background(Color(0xe6141518), RoundedCornerShape(14.dp)).padding(20.dp, 12.dp)) {
                     Text("Preskočeno: ${Skips.names[e.skipped?.kind] ?: "reklama"}", fontWeight = FontWeight.SemiBold)
@@ -214,7 +237,7 @@ class PlayerActivity : ComponentActivity() {
                         Knob("play", if (e.playing || e.buffering) Icons.Pause else Icons.Play, if (e.playing || e.buffering) "Pauza" else "Pusti", first = true) { e.toggle() }
                         Knob("next", Icons.Next, "Sledeći", showTitle = false) { e.next() }
                         Spacer(Modifier.width(10.dp))
-                        Knob("save", if (Store.isSaved(item.url)) Icons.Heart else Icons.HeartEmpty, "Sačuvaj", on = Store.isSaved(item.url), showTitle = false) { Store.save(item) }
+                        if (!Profiles.child) Knob("save", if (Store.isSaved(item.url)) Icons.Heart else Icons.HeartEmpty, "Sačuvaj", on = Store.isSaved(item.url), showTitle = false) { Store.save(item) }
                         if (video) {
                             if (!e.live) Knob("subtitles", Icons.Subtitles, "Titl", on = Store.subtitles.isNotEmpty() && e.media?.subs?.any { it.code == Store.subtitles } == true) { menu = "Titl" }
                             if (e.chapters.isNotEmpty()) Knob("chapters", Icons.Queue, "Poglavlja") { menu = "Poglavlja" }
@@ -232,14 +255,15 @@ class PlayerActivity : ComponentActivity() {
     @OptIn(ExperimentalFoundationApi::class)
     @Composable private fun Next(e: Engine) {
         val rest = Queue.items.drop(Queue.index + 1)
-        val list = rest.ifEmpty { e.media?.related.orEmpty().filter { it.kind == Kind.VIDEO }.map { if (e.item?.kind == Kind.SONG) it.copy(Kind.SONG) else it }.forScreen() }
+        // What the source suggests is not from approved channels.
+        val list = if (Profiles.child) rest else rest.ifEmpty { e.media?.related.orEmpty().filter { it.kind == Kind.VIDEO }.map { if (e.item?.kind == Kind.SONG) it.copy(Kind.SONG) else it }.forScreen() }
         if (list.isEmpty()) return
-        Text(if (rest.isEmpty()) "Slično" else "Sledeće", Modifier.padding(start = 48.dp, top = 16.dp, bottom = 2.dp), style = MaterialTheme.typography.titleSmall, color = muted)
+        Text(if (rest.isEmpty()) "Slično" else if (Queue.program != null) "Moj program" else "Sledeće", Modifier.padding(start = 48.dp, top = 16.dp, bottom = 2.dp), style = MaterialTheme.typography.titleSmall, color = muted)
         CompositionLocalProvider(LocalBringIntoViewSpec provides pivot(48.dp)) {
             LazyRow(state = rememberLazyListState(), contentPadding = PaddingValues(horizontal = 48.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 itemsIndexed(list, key = { _, i -> i.url }) { i, next ->
                     val wide = next.kind == Kind.VIDEO
-                    Choice("n|${next.url}", { bar.wants = "play"; if (rest.isEmpty()) e.jump(list, i) else e.jump(Queue.items, Queue.index + 1 + i) }, label = next.title) { focused ->
+                    Choice("n|${next.url}", { bar.wants = "play"; if (rest.isEmpty()) e.jump(list, i) else e.ahead(i + 1) }, label = next.title) { focused ->
                         Row(Modifier.width(270.dp).background(if (focused) paper else panel).height(66.dp), verticalAlignment = Alignment.CenterVertically) {
                             Picture(next.image, next.title, Modifier.fillMaxHeight().aspectRatio(if (wide) 16 / 9f else 1f))
                             Text(next.title, Modifier.padding(horizontal = 10.dp), color = if (focused) ink else paper, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
@@ -293,6 +317,7 @@ class PlayerActivity : ComponentActivity() {
     @Composable private fun Menu(e: Engine) = SidePanel(menu) {
         fun close() = closeMenu()
         when (menu) {
+            MORE -> PinPad("Unesi PIN roditelja") { menu = ""; Profiles.extend(); e.resume() }
             "Kvalitet" -> {
                 // 0 is known only after the list arrives. Offer everything until then.
                 val known = e.media?.save.orEmpty().filter { it.video }.maxOfOrNull { it.quality } ?: 0

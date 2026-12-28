@@ -61,13 +61,16 @@ private val edge = 40.dp
 
 @Composable fun Main.HomePage(page: Page) {
     val unfinished = Store.history.filter { it.unfinished }.map { it.item }
-    val shelves = Store.topics.map { Shelves.of(it) }
+    val shelves = if (Profiles.child) Store.follows.map { Shelves.channel(it) } else Store.topics.map { Shelves.of(it) }
+    if (Profiles.child && Store.follows.isEmpty()) { Message(Icons.Lock, "Još nema odobrenih kanala", "Roditelj ih dodaje iz svog profila: drži OK na snimku ili kanalu, pa „Odobri kanal”.", "Promeni profil") { Profiles.ask() }; return }
     Column(Modifier.fillMaxSize()) {
         About(page.shown, Modifier.padding(start = side, end = edge, top = 30.dp).height(170.dp))
         Rows(page) {
             if (unfinished.isNotEmpty()) item("unfinished") { ItemRow(page, "unfinished", "Nastavi gledanje", unfinished, true) }
-            if (Store.follows.isNotEmpty()) item("news") { ShelfRow(page, Shelves.news(Store.follows), unfinished.isEmpty()) }
-            itemsIndexed(shelves, key = { _, s -> s.id }) { i, s -> ShelfRow(page, s, i == 0 && unfinished.isEmpty() && Store.follows.isEmpty()) }
+            // A child has a row for each channel, so one channel would be there twice.
+            val news = Store.follows.size > if (Profiles.child) 1 else 0
+            if (news) item("news") { ShelfRow(page, Shelves.news(Store.follows), unfinished.isEmpty()) }
+            itemsIndexed(shelves, key = { _, s -> s.id }) { i, s -> ShelfRow(page, s, i == 0 && unfinished.isEmpty() && !news) }
         }
     }
 }
@@ -166,6 +169,7 @@ class Results(private val scope: CoroutineScope) {
         }
     }
     fun retry() = load(again)
+    fun clear() { job?.cancel(); items = emptyList(); next = null; busy = false; failed = false; name = "" }
     fun more() {
         val page = next ?: return
         if (busy) return
@@ -196,7 +200,7 @@ class Results(private val scope: CoroutineScope) {
     }
 
 /** A channel or a playlist. */
-private val opened = HashMap<Page, Results>()
+internal val opened = HashMap<Page, Results>()
 @Composable fun Main.Listing(page: Page, e: Entry) {
     // The results stay while the page is open, also under another page.
     val results = remember(page) { opened.getOrPut(page) { opened.keys.retainAll { it.item != null }; Results(App.scope).also { it.load { Source.open(e) } } } }
@@ -207,6 +211,7 @@ private val opened = HashMap<Page, Results>()
             Text(title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             val playable = results.items.filter { Kind.playable(it.kind) }
             if (playable.isNotEmpty()) Knob("all", Icons.Play, "Pusti sve") { play(playable[0], playable) }
+            if (Profiles.child) return@Row
             if (e.kind == Kind.CHANNEL) Knob("follow", if (Store.isFollowed(e.url)) Icons.Bell else Icons.BellEmpty, if (Store.isFollowed(e.url)) "Pratiš" else "Prati", on = Store.isFollowed(e.url)) { Store.follow(Entry(title, e.url, Kind.CHANNEL, "", e.image.ifEmpty { results.items.firstOrNull()?.image.orEmpty() })) }
             else Knob("save", if (Store.isSaved(e.url)) Icons.Heart else Icons.HeartEmpty, if (Store.isSaved(e.url)) "Sačuvano" else "Sačuvaj", on = Store.isSaved(e.url)) { Store.save(Entry(title, e.url, e.kind, e.author, e.image.ifEmpty { results.items.firstOrNull()?.image.orEmpty() })) }
         }
@@ -219,6 +224,8 @@ object Finder {
     /** The query that is shown now. */
     var shown by mutableStateOf("")
     val results = Results(App.scope)
+    /** The next person does not see what the previous one was looking for. */
+    fun reset() { query = ""; shown = ""; source = Source.VIDEO; results.clear(); opened.clear() }
     fun search(page: Page) {
         val q = query.trim()
         if (q.isEmpty()) return
@@ -260,26 +267,34 @@ object Finder {
 }
 
 @Composable private fun SearchField(page: Page, modifier: Modifier, search: () -> Unit) {
+    if (page.wants == Page.FIRST && Finder.shown.isEmpty()) page.wants = "field"
+    Field("field", Finder.query, { Finder.query = it }, modifier, "Video, kanal ili radio stanica", Icons.Search, search)
+}
+
+/** A line of text. The arrows leave it when they have nowhere to go inside the text. */
+@Composable fun Field(id: String, value: String, change: (String) -> Unit, modifier: Modifier, hint: String, icon: ImageVector?, done: () -> Unit) {
+    val page = LocalPage.current
     val focus = LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val requester = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
-    val wanted = !page.covered && page.wants.let { it == "field" || it == Page.FIRST && Finder.shown.isEmpty() }
+    val wanted = !page.covered && page.wants == id
     if (wanted) LaunchedEffect(Unit) { withFrameNanos { }; if (runCatching { requester.requestFocus() }.isSuccess) page.wants = null }
     val shape = RoundedCornerShape(24.dp)
-    BasicTextField(Finder.query, { Finder.query = it }, modifier.focusRequester(requester)
-        .onFocusChanged { focused = it.isFocused; if (it.isFocused) page.focused = "field" }
+    BasicTextField(value, change, modifier.focusRequester(requester)
+        .onFocusChanged { focused = it.isFocused; if (it.isFocused) page.focused = id }
         .onPreviewKeyEvent { e ->
             // Arrows that cannot move inside the text move to the next control.
-            val to = when (e.key) { Key.DirectionDown -> FocusDirection.Down; Key.DirectionUp -> FocusDirection.Up; Key.DirectionLeft -> FocusDirection.Left.takeIf { Finder.query.isEmpty() }; Key.DirectionRight -> FocusDirection.Right.takeIf { Finder.query.isEmpty() }; else -> null }
+            val to = when (e.key) { Key.DirectionDown -> FocusDirection.Down; Key.DirectionUp -> FocusDirection.Up; Key.DirectionLeft -> FocusDirection.Left.takeIf { value.isEmpty() }; Key.DirectionRight -> FocusDirection.Right.takeIf { value.isEmpty() }; else -> null }
             if (to != null && e.type == KeyEventType.KeyDown) focus.moveFocus(to)
             to != null
         },
         singleLine = true, textStyle = MaterialTheme.typography.titleMedium.copy(color = paper), cursorBrush = SolidColor(accent),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { search() }),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { done(); keyboard?.hide() }),
         decorationBox = { inner ->
             Row(Modifier.background(panel, shape).then(if (focused) Modifier.border(3.dp, paper, shape) else Modifier).height(50.dp).padding(horizontal = 18.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                Icon(Icons.Search, null, Modifier.size(22.dp), tint = muted)
-                Box(Modifier.weight(1f)) { if (Finder.query.isEmpty()) Text("Video, kanal ili radio stanica", color = muted); inner() }
+                if (icon != null) Icon(icon, null, Modifier.size(22.dp), tint = muted)
+                Box(Modifier.weight(1f)) { if (value.isEmpty()) Text(hint, color = muted); inner() }
             }
         })
 }
@@ -287,8 +302,10 @@ object Finder {
 @Composable fun Main.SettingsPage(page: Page) = Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = side, end = edge, top = 30.dp, bottom = 40.dp), Arrangement.spacedBy(10.dp)) {
     @Composable fun Head(s: String) = Text(s, Modifier.padding(top = 14.dp, bottom = 2.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
     Text("Podešavanja", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+    Head("Profili")
+    ProfileSettings()
     Head("Kvalitet videa")
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { qualities.forEachIndexed { i, q -> Knob("q|$q", null, qualityName(q), on = Store.quality == q, first = i == 0) { Store.chooseQuality(q) } } }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { qualities.forEach { q -> Knob("q|$q", null, qualityName(q), on = Store.quality == q) { Store.chooseQuality(q) } } }
     Head("Kad se snimak završi")
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Knob("next", null, "Pusti sledeći", on = Store.autoplay) { Store.chooseAutoplay(true) }; Knob("stop", null, "Stani", on = !Store.autoplay) { Store.chooseAutoplay(false) } }
     Head("Telefon kao daljinski i tastatura")

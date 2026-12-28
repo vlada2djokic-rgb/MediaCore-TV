@@ -8,7 +8,7 @@ android {
  compileSdk 35
  compileOptions { coreLibraryDesugaringEnabled true; sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget = "17" }
- defaultConfig { minSdk 28; targetSdk 35; applicationId 'rs.mediacore.tv'; versionCode 4; versionName '0.3.0'; testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner' }
+ defaultConfig { minSdk 28; targetSdk 35; applicationId 'rs.mediacore.tv'; versionCode 5; versionName '0.4.0'; testApplicationId 'rs.mediacore.tv.check'; testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner' }
  // The private key stays outside the project. Without it the release gets the development key and its own package name.
  def keyFile = System.getenv('MEDIACORE_KEYSTORE')
  signingConfigs { if (keyFile) release { storeFile file(keyFile); storePassword System.getenv('MEDIACORE_STORE_PASSWORD'); keyAlias System.getenv('MEDIACORE_KEY_ALIAS'); keyPassword System.getenv('MEDIACORE_KEY_PASSWORD') } }

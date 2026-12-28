@@ -1,9 +1,10 @@
 name: Android build
 on:
   push:
-    branches: [main]
+    branches: [main, "verzija-*"]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -19,7 +20,7 @@ jobs:
           distribution: temurin
           java-version: '21'
       - name: Test, check and build
-        run: ./gradlew --no-daemon :provider:test testDebugUnitTest lintRelease assembleRelease
+        run: ./gradlew --no-daemon :provider:test testDebugUnitTest lintRelease assembleRelease assembleDebug assembleDebugAndroidTest
       - name: Keep the test APK
         uses: actions/upload-artifact@v4
         with:
@@ -27,6 +28,15 @@ jobs:
           path: build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 7
+      - name: Keep the tests for a television
+        uses: actions/upload-artifact@v4
+        with:
+          name: MediaCore-TV-check
+          path: |
+            build/outputs/apk/debug/*.apk
+            build/outputs/apk/androidTest/debug/*.apk
+          if-no-files-found: error
+          retention-days: 1
   # Older televisions lack functions that newer Android has, so the finished APK is started on them.
   television:
     needs: android
@@ -44,6 +54,10 @@ jobs:
         with:
           name: MediaCore-TV-test
           path: build/outputs/apk/release
+      - uses: actions/download-artifact@v4
+        with:
+          name: MediaCore-TV-check
+          path: check
       - name: Start on Android TV
         run: bash ci/tv.sh ${{ matrix.api }}
       - name: Keep the pictures

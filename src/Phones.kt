@@ -122,6 +122,12 @@ object Phones : Application.ActivityLifecycleCallbacks {
     private fun run(o: JSONObject): JSONObject {
         val now = top ?: return no("Otvori MediaCore na TV-u.")
         val engine = PlayerActivity.open
+        engine?.touched = android.os.SystemClock.elapsedRealtime()
+        // The phone can be in the hands of the child, so it works only as a remote there.
+        if (o.getString("do") in listOf("play", "link", "search", "library")) {
+            if (Profiles.asking) return no("Prvo izaberi profil na TV-u.")
+            if (Profiles.child) return no("Na TV-u je uključen dečji profil.")
+        }
         when (o.getString("do")) {
             "state" -> {}
             "toggle" -> engine?.toggle()

@@ -55,18 +55,25 @@ fun ComponentActivity.fullScreen() {
 /** The open pages. The player is a separate activity, so the page under it keeps its place. */
 object Nav {
     const val HOME = "Početna"
+    const val PROGRAM = "Moj program"
     private const val SEARCH = "Pretraga"
     class Tab(val name: String, val icon: ImageVector)
-    val tabs = listOf(Tab("Početna", Icons.Home), Tab("Pretraga", Icons.Search), Tab("Radio", Icons.Radio), Tab("Biblioteka", Icons.Library), Tab("Podešavanja", Icons.Settings))
-    private val roots = tabs.associate { it.name to Page(it.name) }
+    private val every = listOf(Tab("Početna", Icons.Home), Tab(PROGRAM, Icons.Tv), Tab("Pretraga", Icons.Search), Tab("Radio", Icons.Radio), Tab("Biblioteka", Icons.Library), Tab("Podešavanja", Icons.Settings))
+    /** A child has no search, radio or settings. */
+    val tabs get() = if (Profiles.child) every.take(2) else every
+    private var roots = every.associate { it.name to Page(it.name) }
     private var stack by mutableStateOf(listOf(roots.getValue("Početna")))
     /** The last pressed key was the left arrow, the only way into the main menu. */
     var left = false
     /** An item with an open menu. */
     var menu by mutableStateOf<Entry?>(null)
+    /** Another panel, for example the changes of a profile. */
+    class Panel(val title: String, val content: @Composable () -> Unit)
+    var panel by mutableStateOf<Panel?>(null); private set
+    fun panel(title: String, content: @Composable () -> Unit) { menu = null; panel = Panel(title, content) }
 
     /** A panel lies over the page. */
-    val covered get() = menu != null || Updates.offered != null
+    val covered get() = menu != null || panel != null || Profiles.asking || Updates.offered != null
 
     val page get() = stack.last()
     val deep get() = stack.size > 1
@@ -78,7 +85,9 @@ object Nav {
     fun search(text: String) { menu = null; if (page.tab != SEARCH || deep) go(SEARCH); Finder.query = text; Finder.source = Source.VIDEO; Finder.search(page) }
     fun back() = show(stack.dropLast(1))
     /** Closes the menu and gives the focus back to its item. */
-    fun closeMenu() { menu = null; page.wants = page.focused }
+    /** Another person has their own pages. */
+    fun reset() { roots = every.associate { it.name to Page(it.name) }; menu = null; panel = null; stack = listOf(roots.getValue(HOME)) }
+    fun closeMenu() { menu = null; panel = null; page.wants = page.focused }
 }
 
 class Main : ComponentActivity() {
@@ -102,23 +111,24 @@ class Main : ComponentActivity() {
             if (c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) lifecycleScope.launch { Shelves.retry(); Phones.locate() }
         }
     }
-    override fun onStart() { super.onStart(); Updates.check(false); getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network) }
-    override fun onStop() { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network); super.onStop() }
+    override fun onStart() { super.onStart(); Profiles.resumed(); Updates.check(false); getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network) }
+    override fun onStop() { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network); super.onStop(); Profiles.paused() }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); wish(intent) }
     /** An item chosen on the home screen of the television. Only items from the history are accepted. */
     private fun wish(intent: Intent) {
         if (intent.action != HomeRow.CONTINUE) return
         val url = intent.getStringExtra("url") ?: return
-        Store.history.find { it.item.url == url }?.let { play(it.item, listOf(it.item)) }
+        Profiles.with(intent.getStringExtra("profile").orEmpty()) { Store.history.find { it.item.url == url }?.let { play(it.item, listOf(it.item)) } }
     }
 
     /** Plays an item. The rest of its row becomes the queue. */
     fun play(e: Entry, all: List<Entry>) {
         val queue = all.filter { it.kind == e.kind }.let { if (it.any { o -> o.url == e.url }) it else listOf(e) }
         Queue.set(queue, queue.indexOfFirst { it.url == e.url })
-        startActivity(Intent(this, PlayerActivity::class.java))
+        show()
     }
+    fun show() = startActivity(Intent(this, PlayerActivity::class.java))
     fun choose(e: Entry, all: List<Entry>) = if (Kind.playable(e.kind)) play(e, all) else Nav.open(e)
 }
 
@@ -128,7 +138,7 @@ class Main : ComponentActivity() {
     // A television has no touch screen, but some boxes start in touch mode and then nothing can take the focus.
     LaunchedEffect(Unit) { modes.requestInputMode(InputMode.Keyboard) }
     val page = Nav.page
-    BackHandler(Updates.offered != null || Nav.menu != null || Nav.deep || page.tab != "Početna") { if (Nav.menu != null) Nav.closeMenu() else if (Updates.offered != null) Updates.later() else if (Nav.deep) Nav.back() else Nav.go("Početna") }
+    BackHandler(Profiles.asking || Nav.panel != null || Updates.offered != null || Nav.menu != null || Nav.deep || page.tab != "Početna") { if (Profiles.asking) { if (Profiles.closable) Profiles.dismiss() else finish() } else if (Nav.menu != null || Nav.panel != null) Nav.closeMenu() else if (Updates.offered != null) Updates.later() else if (Nav.deep) Nav.back() else Nav.go("Početna") }
     Box(Modifier.fillMaxSize().background(back)) {
         CompositionLocalProvider(LocalPage provides page) {
             Behind(page)
@@ -139,6 +149,7 @@ class Main : ComponentActivity() {
                 key(page) {
                     when {
                         page.item != null -> Listing(page, page.item)
+                        page.tab == Nav.PROGRAM -> ProgramPage(page)
                         page.tab == "Pretraga" -> SearchPage(page)
                         page.tab == "Radio" -> RadioPage(page)
                         page.tab == "Biblioteka" -> LibraryPage(page)
@@ -150,7 +161,9 @@ class Main : ComponentActivity() {
             Rail(page)
         }
         Nav.menu?.let { ItemMenu(it) }
-        if (Nav.menu == null) Updates.offered?.let { UpdatePanel(it) }
+        Nav.panel?.let { p -> key(p) { SidePanel(p.title) { p.content() } } }
+        if (Nav.menu == null && Nav.panel == null && !Profiles.asking && !Profiles.child) Updates.offered?.let { UpdatePanel(it) }
+        if (Profiles.asking) Gate()
     }
 }
 
@@ -212,7 +225,7 @@ class Main : ComponentActivity() {
                 // Return to the item the remote came from, not to the nearest one.
                 step == 0 -> { if (page.focused.isEmpty()) focus.moveFocus(FocusDirection.Right) else page.wants = page.focused; true }
                 // The open menu lies over the page, so the nearest control below could be a part of the page.
-                else -> { val names = Nav.tabs.map { "tab|${it.name}" }; names.getOrNull(names.indexOf(menu.focused) + step)?.let { menu.wants = it }; true }
+                else -> { val names = Nav.tabs.map { "tab|${it.name}" } + (if (Profiles.all.size > 1) listOf("tab|") else emptyList()); names.getOrNull(names.indexOf(menu.focused) + step)?.let { menu.wants = it }; true }
             }
         }.padding(horizontal = 14.dp), Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
         Nav.tabs.forEach { t ->
@@ -226,6 +239,15 @@ class Main : ComponentActivity() {
                 }
             }
         }
+        if (Profiles.all.size > 1) CompositionLocalProvider(LocalPage provides menu) {
+            Choice("tab|", { Profiles.ask() }, Modifier.fillMaxWidth(), corner = 14.dp, grow = 1f, label = "Promeni profil") { focused ->
+                Row(Modifier.fillMaxWidth().background(if (focused) paper else Color.Transparent).height(48.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val p = Profiles.current
+                    Box(Modifier.size(28.dp).background(plain(p.name + p.id), androidx.compose.foundation.shape.CircleShape), Alignment.Center) { Text(p.name.take(1).uppercase(), color = paper, style = MaterialTheme.typography.labelLarge) }
+                    if (open) Text(p.name, Modifier.padding(start = 12.dp), color = if (focused) ink else paper, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                }
+            }
+        }
     }
 }
 
@@ -236,9 +258,16 @@ class Main : ComponentActivity() {
             Line("m|play", "Pusti", Icons.Play, first = true) { Nav.closeMenu(); play(e, listOf(e)) }
             if (Store.at(e.url) > 0) Line("m|start", "Pusti od početka", Icons.Retry) { Store.forget(e.url); Nav.closeMenu(); play(e, listOf(e)) }
         } else Line("m|open", "Otvori", Icons.Open, first = true) { Nav.menu = null; Nav.open(e) }
+        if (Profiles.child) return@SidePanel
+        // The channel of a video, or the channel itself.
+        val channel = if (e.kind == Kind.CHANNEL) e else if (e.channel.isNotEmpty() && Skips.id(e.url) != null) Entry(e.author, e.channel, Kind.CHANNEL, "", "") else null
         if (e.kind == Kind.CHANNEL) Line("m|follow", if (Store.isFollowed(e.url)) "Prestani da pratiš" else "Prati kanal", Icons.Bell) { Store.follow(e); Nav.closeMenu() }
         else Line("m|save", if (Store.isSaved(e.url)) "Ukloni iz sačuvanog" else "Sačuvaj", Icons.Heart) { Store.save(e); Nav.closeMenu() }
         if (e.channel.isNotEmpty()) Line("m|channel", "Kanal: ${e.author}", Icons.Library) { Nav.menu = null; Nav.open(Entry(e.author, e.channel, Kind.CHANNEL, "", "")) }
+        if (channel != null) Profiles.children.forEach { p ->
+            val yes = Profiles.changes.let { Profiles.approved(p).any { it.url == channel.url } }
+            Line("m|child|${p.id}", if (yes) "Zabrani kanal za: ${p.name}" else "Odobri kanal za: ${p.name}", Icons.Lock, on = yes) { Profiles.approve(p, channel); Nav.closeMenu() }
+        }
         if (Store.history.any { it.item.url == e.url }) Line("m|forget", "Ukloni iz istorije", Icons.Delete) { Store.forget(e.url); Nav.closeMenu() }
     }
 }

@@ -80,11 +80,12 @@ private val edge = 40.dp
 @Composable fun Main.LibraryPage(page: Page) {
     val saved = Store.saved
     val seen = Store.history.map { it.item }
-    if (saved.isEmpty() && seen.isEmpty() && Store.follows.isEmpty()) { Message(Icons.Library, "Biblioteka je prazna", "Drži OK na snimku da ga sačuvaš ili da otvoriš njegov kanal."); return }
+    if (saved.isEmpty() && seen.isEmpty() && Store.follows.isEmpty() && Store.lists.isEmpty()) { Message(Icons.Library, "Biblioteka je prazna", "Drži OK na snimku da ga sačuvaš ili da otvoriš njegov kanal."); return }
     Column(Modifier.fillMaxSize()) {
         Text("Biblioteka", Modifier.padding(start = side, top = 30.dp, bottom = 10.dp), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        val groups = listOf("Sačuvano" to saved, "Kanali koje pratiš" to Store.follows, "Istorija" to seen).filter { it.second.isNotEmpty() }
-        Rows(page) { itemsIndexed(groups, key = { _, g -> g.first }) { i, g -> ItemRow(page, g.first, g.first, g.second, i == 0) } }
+        // A playlist can have the same name as one of these rows.
+        val groups = (listOf("Sačuvano" to saved, "Kanali koje pratiš" to Store.follows, "Istorija" to seen).map { Triple(it.first, it.first, it.second) } + Store.lists.map { Triple("list|${it.first}", it.first, it.second) }).filter { it.third.isNotEmpty() }
+        Rows(page) { itemsIndexed(groups, key = { _, g -> g.first }) { i, g -> ItemRow(page, g.first, g.second, g.third, i == 0) } }
     }
 }
 
@@ -290,6 +291,8 @@ object Finder {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { qualities.forEachIndexed { i, q -> Knob("q|$q", null, qualityName(q), on = Store.quality == q, first = i == 0) { Store.chooseQuality(q) } } }
     Head("Kad se snimak završi")
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Knob("next", null, "Pusti sledeći", on = Store.autoplay) { Store.chooseAutoplay(true) }; Knob("stop", null, "Stani", on = !Store.autoplay) { Store.chooseAutoplay(false) } }
+    Head("Telefon kao daljinski i tastatura")
+    PhoneSettings()
     Head("Preskoči delove snimka")
     Text("Prema zajedničkoj bazi SponsorBlock. Servis ne saznaje koji snimak gledaš.", color = muted, style = MaterialTheme.typography.bodySmall)
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { listOf("Ne preskači", "Reklame", "Reklame, uvode i odjave").forEachIndexed { i, s -> Knob("skip|$i", null, s, on = Store.skip == i) { Store.chooseSkip(i) } } }
@@ -304,6 +307,10 @@ object Finder {
     Text("Izaberi red da ga ukloniš. Nov red dodaješ iz pretrage.", color = muted, style = MaterialTheme.typography.bodySmall)
     Store.topics.chunked(3).forEach { part -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { part.forEach { t -> Knob("t|${t.query}", Icons.Close, t.title) { Store.removeTopic(t); page.wants = "reset" } } } }
     Knob("reset", Icons.Retry, "Vrati početne redove") { Store.resetTopics() }
+    if (Store.lists.isNotEmpty()) {
+        Head("Plejliste sa telefona")
+        Store.lists.chunked(3).forEach { part -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { part.forEach { l -> Knob("list|${l.first}", Icons.Close, l.first) { Store.removeList(l.first); page.wants = "clear" } } } }
+    }
     Head("Istorija")
     Knob("clear", Icons.Delete, "Obriši istoriju gledanja i pretrage") { Store.clearHistory() }
     Text("MediaCore TV ${BuildVersion.name(this@SettingsPage)}  •  GPLv3  •  github.com/vlada2djokic-rgb/MediaCore-TV", Modifier.padding(top = 18.dp), color = muted, style = MaterialTheme.typography.bodySmall)

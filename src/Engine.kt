@@ -44,7 +44,10 @@ object Queue {
     var items by mutableStateOf(listOf<Entry>()); private set
     var index by mutableStateOf(0); private set
     val current get() = items.getOrNull(index)
-    fun set(all: List<Entry>, at: Int) { items = all; index = at.coerceIn(0, maxOf(0, all.size - 1)) }
+    /** Where the first item starts, or -1 to continue where it stopped the last time. */
+    private var from = -1L
+    fun set(all: List<Entry>, at: Int, start: Long = -1) { items = all; index = at.coerceIn(0, maxOf(0, all.size - 1)); from = start }
+    fun from() = from.also { from = -1 }
     fun move(by: Int): Boolean { val to = index + by; if (to !in items.indices) return false; index = to; return true }
 }
 
@@ -154,7 +157,8 @@ class Engine(private val context: Context, private val scope: CoroutineScope, pr
         height = 0
         length = 0
         buffered = 0
-        load(if (at >= 0) at else Store.at(e.url))
+        val from = Queue.from()
+        load(if (at >= 0) at else if (from >= 0) from else Store.at(e.url))
     }
 
     private fun skip() {
@@ -252,7 +256,7 @@ class Engine(private val context: Context, private val scope: CoroutineScope, pr
     fun next() { remember(); if (Queue.move(1)) start() }
     /** The first press returns to the beginning, the second one goes to the previous item. */
     fun previous() { if (!live && player.currentPosition > 8000) seek(0) else { remember(); if (Queue.move(-1)) start() } }
-    fun jump(all: List<Entry>, at: Int) { remember(); Queue.set(all, at); start() }
+    fun jump(all: List<Entry>, at: Int, from: Long = -1) { remember(); Queue.set(all, at, from); start() }
     fun changeSpeed(s: Float) { speed = s; player.setPlaybackSpeed(s) }
 
     private fun remember() {

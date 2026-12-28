@@ -54,6 +54,8 @@ fun ComponentActivity.fullScreen() {
 
 /** The open pages. The player is a separate activity, so the page under it keeps its place. */
 object Nav {
+    const val HOME = "Početna"
+    private const val SEARCH = "Pretraga"
     class Tab(val name: String, val icon: ImageVector)
     val tabs = listOf(Tab("Početna", Icons.Home), Tab("Pretraga", Icons.Search), Tab("Radio", Icons.Radio), Tab("Biblioteka", Icons.Library), Tab("Podešavanja", Icons.Settings))
     private val roots = tabs.associate { it.name to Page(it.name) }
@@ -71,7 +73,9 @@ object Nav {
 
     private fun show(next: List<Page>) { next.last().let { it.wants = it.focused.ifEmpty { Page.FIRST } }; stack = next }
     fun go(tab: String) = show(listOf(roots.getValue(tab)))
-    fun open(e: Entry) = show(stack + Page(page.tab, e))
+    fun open(e: Entry) { menu = null; show(stack + Page(page.tab, e)) }
+    /** A search typed on the phone. */
+    fun search(text: String) { menu = null; if (page.tab != SEARCH || deep) go(SEARCH); Finder.query = text; Finder.source = Source.VIDEO; Finder.search(page) }
     fun back() = show(stack.dropLast(1))
     /** Closes the menu and gives the focus back to its item. */
     fun closeMenu() { menu = null; page.wants = page.focused }
@@ -95,7 +99,7 @@ class Main : ComponentActivity() {
 
     private val network = object : ConnectivityManager.NetworkCallback() {
         override fun onCapabilitiesChanged(network: Network, c: NetworkCapabilities) {
-            if (c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) lifecycleScope.launch { Shelves.retry() }
+            if (c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) lifecycleScope.launch { Shelves.retry(); Phones.locate() }
         }
     }
     override fun onStart() { super.onStart(); Updates.check(false); getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network) }

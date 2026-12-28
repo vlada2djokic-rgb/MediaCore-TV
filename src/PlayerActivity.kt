@@ -54,6 +54,10 @@ fun step(repeats: Int): Long = when { repeats < 6 -> 10_000; repeats < 16 -> 30_
 
 /** Full screen playback. It ends together with the screen. */
 class PlayerActivity : ComponentActivity() {
+    companion object {
+        /** The player on the screen, for the phone. */
+        var open: Engine? = null; private set
+    }
     private var engine by mutableStateOf<Engine?>(null)
     /** Buttons are visible. */
     private var controls by mutableStateOf(false)
@@ -75,10 +79,11 @@ class PlayerActivity : ComponentActivity() {
     }
     override fun onStart() {
         super.onStart()
-        if (Queue.current != null && engine == null) engine = Engine(this, lifecycleScope) { finish() }.also { it.start(stopped); if (it.item?.kind != Kind.VIDEO) controls = true }
+        if (Queue.current != null && engine == null) engine = Engine(this, lifecycleScope) { finish() }.also { open = it; it.start(stopped); if (it.item?.kind != Kind.VIDEO) controls = true }
     }
     override fun onStop() {
         stopped = engine?.close() ?: -1
+        if (open === engine) open = null
         engine = null
         HomeRow.refresh()
         super.onStop()

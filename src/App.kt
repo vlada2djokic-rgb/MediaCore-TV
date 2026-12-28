@@ -17,6 +17,7 @@ class App : Application() {
         super.onCreate()
         app = this
         Store.load(getSharedPreferences("tv", 0))
+        Phones.start(this)
     }
     companion object {
         lateinit var app: App
@@ -46,6 +47,8 @@ object Store {
     var history by mutableStateOf(listOf<Seen>()); private set
     var topics by mutableStateOf(listOf<Topic>()); private set
     var recent by mutableStateOf(listOf<String>()); private set
+    /** Playlists that came from a phone. */
+    var lists by mutableStateOf(listOf<Pair<String, List<Entry>>>()); private set
     /** Highest picture, or 0 to follow the speed of the connection. */
     var quality by mutableStateOf(0); private set
     /** Language of the subtitles, or empty. */
@@ -61,6 +64,7 @@ object Store {
         follows = list("follows").read { it.entry() }
         history = list("history").read { Seen(it.getJSONObject("item").entry(), it.optLong("at"), it.optLong("length"), it.optLong("time")) }
         topics = if (prefs.contains("topics")) list("topics").read { Topic(it.getString("title"), it.getString("query"), it.optString("source", Source.VIDEO)) } else defaults
+        lists = list("lists").read { it.getString("name") to it.getJSONArray("items").read { e -> e.entry() } }
         recent = list("recent").let { a -> List(a.length()) { a.optString(it) } }
         quality = prefs.getInt("quality", 0)
         subtitles = prefs.getString("subtitles", "")!!
@@ -74,6 +78,18 @@ object Store {
     fun save(e: Entry) { saved = if (isSaved(e.url)) saved.filter { it.url != e.url } else listOf(e) + saved; put("saved", saved.array()) }
     fun isFollowed(url: String) = follows.any { it.url == url }
     fun follow(e: Entry) { follows = if (isFollowed(e.url)) follows.filter { it.url != e.url } else follows + e; put("follows", follows.array()) }
+
+    /** Adds a library from a phone. What is already here stays, and a playlist with the same name is replaced. */
+    fun receive(newSaved: List<Entry>, newFollows: List<Entry>, newLists: List<Pair<String, List<Entry>>>): Int {
+        val before = saved.size + follows.size
+        saved = (saved + newSaved.filter { it.kind != Kind.CHANNEL }).distinctBy { it.url }.take(5000); put("saved", saved.array())
+        follows = (follows + newFollows.filter { it.kind == Kind.CHANNEL }).distinctBy { it.url }.take(500); put("follows", follows.array())
+        val full = newLists.filter { it.second.isNotEmpty() }.map { it.first to it.second.distinctBy { e -> e.url }.take(500) }.distinctBy { it.first }.take(50)
+        storeLists(lists.filter { l -> full.none { it.first == l.first } } + full)
+        return saved.size + follows.size - before + full.size
+    }
+    fun removeList(name: String) = storeLists(lists.filter { it.first != name })
+    private fun storeLists(next: List<Pair<String, List<Entry>>>) { lists = next; put("lists", JSONArray(next.map { JSONObject().put("name", it.first).put("items", it.second.array()) })) }
 
     fun at(url: String) = history.find { it.item.url == url }?.takeIf { it.unfinished }?.at ?: 0L
     fun progress(url: String) = history.find { it.item.url == url }?.let { if (it.length > 0) (it.at.toFloat() / it.length).coerceIn(0f, 1f) else 0f } ?: 0f

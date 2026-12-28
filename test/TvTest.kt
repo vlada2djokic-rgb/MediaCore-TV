@@ -84,6 +84,43 @@ class TvTest {
         assertNull("test build", newer(release("v1.0", "https://github.com/a/b/x-test.apk"), "0.9")); assertNull("other address", newer(release("v1.0", "https://a.b/x.apk"), "0.9")); assertNull(newer("nije json", "0.9"))
     }
 
+    private fun ask(port: Int, method: String, path: String, body: String = "", vararg fields: Pair<String, String>): Pair<Int, String> {
+        val c = java.net.URL("http://127.0.0.1:$port$path").openConnection() as java.net.HttpURLConnection
+        c.requestMethod = method
+        fields.forEach { c.setRequestProperty(it.first, it.second) }
+        if (method == "POST") { c.doOutput = true; c.outputStream.use { it.write(body.toByteArray()) } }
+        val code = c.responseCode
+        return code to ((if (code == 200) c.inputStream else c.errorStream)?.use { String(it.readBytes()) }.orEmpty())
+    }
+    @Test fun phoneNeedsTheKey() {
+        val got = mutableListOf<String>()
+        val link = Link({ "tajni-kljuc" }, { "TV" }, { "stranica".toByteArray() }) { got += it.getString("do"); JSONObject().put("ok", true) }
+        link.open(0)
+        try {
+            assertEquals(200 to "stranica", ask(link.port, "GET", "/"))
+            val hello = JSONObject(ask(link.port, "GET", "/hello").second)
+            assertEquals(nameOf("tajni-kljuc"), hello.getString("id")); assertFalse("key stays secret", hello.toString().contains("tajni-kljuc"))
+            val s = hello.getString("session")
+            val body = """{"do":"toggle","tekst":"čćžšđ"}"""
+            fun call(key: String, count: String, text: String = body) = ask(link.port, "POST", "/api", text, "X-Client" to "a", "X-Count" to count, "X-Sign" to sign(key, s, "a", count, body)).first
+            assertEquals(401, call("drugi", "1")); assertEquals("changed on the way", 401, call("tajni-kljuc", "1", """{"do":"stop"}"""))
+            assertEquals(200, call("tajni-kljuc", "5")); assertEquals("sent again", 409, call("tajni-kljuc", "5")); assertEquals(409, call("tajni-kljuc", "4")); assertEquals(200, call("tajni-kljuc", "6"))
+            assertEquals(listOf("toggle", "toggle"), got)
+            assertEquals(404, ask(link.port, "GET", "/../secret").first)
+        } finally { link.close() }
+    }
+    @Test fun signatureMatchesThePhone() = assertEquals("68eb97c8f1ea58d68a8aae99db525f62fd04de34ffedcc921e4ad3942f94ae4c", sign("abcdefghijklmnopqrstuvwx", "answer", "s", "5", "čć"))
+    @Test fun onlyHomeNetworkIsAccepted() {
+        fun home(a: String) = Link.home(java.net.InetAddress.getByName(a))
+        assertTrue(listOf("192.168.1.5", "10.0.0.2", "172.16.0.9", "127.0.0.1", "fe80::1", "fd00::1").all(::home)); assertFalse(listOf("8.8.8.8", "172.32.0.1", "2001:db8::1").any(::home))
+    }
+    @Test fun phoneCanSendOnlyWebAddresses() {
+        fun ok(url: String, kind: String = Kind.VIDEO) = runCatching { JSONObject().put("url", url).put("kind", kind).put("title", "a").put("image", "http://a.b/i").sent() }
+        assertEquals("", ok("https://www.youtube.com/watch?v=1").getOrThrow().image)
+        for (bad in listOf("file:///data/x", "http://a.b/1", "content://a/b", "https:///x", "javascript:1", "https://a.b/1", "https://youtube.com.a.b/1", "https://youtube.com@a.b/", "https://www.youtube.com:81/")) assertTrue(bad, ok(bad).isFailure)
+        assertTrue(ok("https://youtu.be/1", Kind.RADIO).isFailure)
+    }
+
     @Test fun heldArrowMovesFaster() = assertEquals(listOf(10_000L, 30_000L, 60_000L), listOf(0, 6, 16).map(::step))
     @Test fun time() = assertEquals(listOf("0:00", "1:05", "1:01:01"), listOf(0L, 65_000L, 3_661_000L).map(::clock))
     @Test fun largePictureHasAKnownAddress() {

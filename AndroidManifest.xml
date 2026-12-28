@@ -1,0 +1,23 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-feature android:name="android.software.leanback" android:required="false"/>
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+    <uses-feature android:name="android.hardware.microphone" android:required="false"/>
+    <queries><intent><action android:name="android.speech.action.RECOGNIZE_SPEECH"/></intent></queries>
+    <application android:name=".App" android:allowBackup="false" android:banner="@drawable/banner" android:icon="@drawable/logo" android:label="@string/app"
+        android:theme="@style/App" android:usesCleartextTraffic="false">
+        <activity android:name=".Main" android:screenOrientation="landscape" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode"
+            android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustNothing">
+            <!-- TV home screens read LEANBACK_LAUNCHER. Some boxes have a plain Android home screen. -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <activity android:name=".PlayerActivity" android:screenOrientation="landscape" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode"
+            android:exported="false" android:launchMode="singleTop"/>
+    </application>
+</manifest>

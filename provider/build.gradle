@@ -1,0 +1,7 @@
+plugins { id 'java-library' }
+java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+dependencies {
+ implementation 'com.github.TeamNewPipe:NewPipeExtractor:v0.27.2'
+ testImplementation 'junit:junit:4.13.2'
+}
+tasks.withType(Test).configureEach { systemProperty 'live', project.hasProperty('live') }

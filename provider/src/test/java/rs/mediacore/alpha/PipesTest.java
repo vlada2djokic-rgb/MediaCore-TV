@@ -109,5 +109,21 @@ public class PipesTest{
    assertTrue(f.items.stream().anyMatch(e->e.kind.equals("Snimak")&&!e.channel.isEmpty()));
   }
  }
+ @Test public void smallPicturesAreFoundByTime(){
+  Pipes.Frames f=new Pipes.Frames(java.util.List.of("https://a.b/0","https://a.b/1"),160,90,30,2000,5,5);
+  assertArrayEquals(new int[]{0,0,0},f.at(0));
+  assertArrayEquals(new int[]{0,1,1},f.at(12500));
+  assertArrayEquals(new int[]{1,0,0},f.at(50000));
+  assertArrayEquals("after the end",new int[]{1,4,0},f.at(900000));
+  assertNull("missing sheet",new Pipes.Frames(java.util.List.of("https://a.b/0"),160,90,30,2000,5,5).at(50000));
+ }
+ /** Contacts real services: ./gradlew :provider:test -Plive */
+ @Test public void liveChapters()throws Exception{
+  org.junit.Assume.assumeTrue(Boolean.getBoolean("live"));
+  Pipes.Media m=Pipes.media("https://www.youtube.com/watch?v=rfscVS0vtbw");
+  System.out.println("LIVE chapters="+m.chapters.size()+" "+m.chapters.get(1).title+" at "+m.chapters.get(1).start+" frames="+m.frames.width+"x"+m.frames.height+" "+m.frames.count+" each "+m.frames.each+" sheets "+m.frames.sheets.size()+" "+m.frames.columns+"x"+m.frames.rows);
+  assertTrue(m.chapters.size()>5);
+  assertNotNull(m.frames.at(m.seconds*500));
+ }
  @Test(expected=IllegalArgumentException.class) public void unknownProvider()throws Exception{Pipes.search("invalid","test");}
 }

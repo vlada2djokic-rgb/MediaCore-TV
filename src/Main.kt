@@ -63,6 +63,9 @@ object Nav {
     /** An item with an open menu. */
     var menu by mutableStateOf<Entry?>(null)
 
+    /** A panel lies over the page. */
+    val covered get() = menu != null || Updates.offered != null
+
     val page get() = stack.last()
     val deep get() = stack.size > 1
 
@@ -77,6 +80,7 @@ object Nav {
 class Main : ComponentActivity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        if (state == null) wish(intent)
         fullScreen()
         setContent { Theme { Screen() } }
         App.scope.launch(Dispatchers.IO) { Images.trim() }
@@ -94,8 +98,16 @@ class Main : ComponentActivity() {
             if (c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) lifecycleScope.launch { Shelves.retry() }
         }
     }
-    override fun onStart() { super.onStart(); getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network) }
+    override fun onStart() { super.onStart(); Updates.check(false); getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network) }
     override fun onStop() { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network); super.onStop() }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); wish(intent) }
+    /** An item chosen on the home screen of the television. Only items from the history are accepted. */
+    private fun wish(intent: Intent) {
+        if (intent.action != HomeRow.CONTINUE) return
+        val url = intent.getStringExtra("url") ?: return
+        Store.history.find { it.item.url == url }?.let { play(it.item, listOf(it.item)) }
+    }
 
     /** Plays an item. The rest of its row becomes the queue. */
     fun play(e: Entry, all: List<Entry>) {
@@ -112,7 +124,7 @@ class Main : ComponentActivity() {
     // A television has no touch screen, but some boxes start in touch mode and then nothing can take the focus.
     LaunchedEffect(Unit) { modes.requestInputMode(InputMode.Keyboard) }
     val page = Nav.page
-    BackHandler(Nav.menu != null || Nav.deep || page.tab != "Početna") { if (Nav.menu != null) Nav.closeMenu() else if (Nav.deep) Nav.back() else Nav.go("Početna") }
+    BackHandler(Updates.offered != null || Nav.menu != null || Nav.deep || page.tab != "Početna") { if (Nav.menu != null) Nav.closeMenu() else if (Updates.offered != null) Updates.later() else if (Nav.deep) Nav.back() else Nav.go("Početna") }
     Box(Modifier.fillMaxSize().background(back)) {
         CompositionLocalProvider(LocalPage provides page) {
             Behind(page)
@@ -134,6 +146,7 @@ class Main : ComponentActivity() {
             Rail(page)
         }
         Nav.menu?.let { ItemMenu(it) }
+        if (Nav.menu == null) Updates.offered?.let { UpdatePanel(it) }
     }
 }
 

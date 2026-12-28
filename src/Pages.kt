@@ -262,7 +262,7 @@ object Finder {
     val focus = LocalFocusManager.current
     val requester = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
-    val wanted = page.wants.let { it == "field" || it == Page.FIRST && Finder.shown.isEmpty() }
+    val wanted = !page.covered && page.wants.let { it == "field" || it == Page.FIRST && Finder.shown.isEmpty() }
     if (wanted) LaunchedEffect(Unit) { withFrameNanos { }; if (runCatching { requester.requestFocus() }.isSuccess) page.wants = null }
     val shape = RoundedCornerShape(24.dp)
     BasicTextField(Finder.query, { Finder.query = it }, modifier.focusRequester(requester)
@@ -290,6 +290,16 @@ object Finder {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { qualities.forEachIndexed { i, q -> Knob("q|$q", null, qualityName(q), on = Store.quality == q, first = i == 0) { Store.chooseQuality(q) } } }
     Head("Kad se snimak završi")
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Knob("next", null, "Pusti sledeći", on = Store.autoplay) { Store.chooseAutoplay(true) }; Knob("stop", null, "Stani", on = !Store.autoplay) { Store.chooseAutoplay(false) } }
+    Head("Preskoči delove snimka")
+    Text("Prema zajedničkoj bazi SponsorBlock. Servis ne saznaje koji snimak gledaš.", color = muted, style = MaterialTheme.typography.bodySmall)
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { listOf("Ne preskači", "Reklame", "Reklame, uvode i odjave").forEachIndexed { i, s -> Knob("skip|$i", null, s, on = Store.skip == i) { Store.chooseSkip(i) } } }
+    Head("Početni ekran TV-a")
+    Knob("row", Icons.Play, if (HomeRow.on) "Započeti snimci se prikazuju" else "Započeti snimci se ne prikazuju", on = HomeRow.on) { HomeRow.choose(!HomeRow.on) }
+    Head("Ažuriranje")
+    val release = Updates.found
+    if (!Updates.possible) Text("Probna verzija se ne ažurira sama.", color = muted, style = MaterialTheme.typography.bodySmall)
+    else if (release != null) Knob("update", Icons.Download, "Instaliraj verziju ${release.version}") { Updates.offer() }
+    else Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { Knob("update", Icons.Retry, "Proveri sada") { Updates.check(true) }; Text(Updates.message, color = muted) }
     Head("Redovi na početnoj")
     Text("Izaberi red da ga ukloniš. Nov red dodaješ iz pretrage.", color = muted, style = MaterialTheme.typography.bodySmall)
     Store.topics.chunked(3).forEach { part -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { part.forEach { t -> Knob("t|${t.query}", Icons.Close, t.title) { Store.removeTopic(t); page.wants = "reset" } } } }
@@ -303,7 +313,7 @@ object BuildVersion { fun name(a: Activity): String = a.packageManager.getPackag
 /** A list on the right side, over the page or the video. The remote cannot leave it, only close it. */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable fun SidePanel(title: String, content: @Composable ColumnScope.() -> Unit) = Box(Modifier.fillMaxSize().background(Color(0x99000000)), Alignment.CenterEnd) {
-    CompositionLocalProvider(LocalPage provides remember { Page("panel") }) {
+    CompositionLocalProvider(LocalPage provides remember { Page("panel", over = true) }) {
         Column(Modifier.focusProperties { exit = { FocusRequester.Cancel } }.focusGroup().width(340.dp).fillMaxHeight().background(Color(0xf5141518)).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 36.dp), Arrangement.spacedBy(8.dp)) {
             Text(title, Modifier.padding(bottom = 12.dp), maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             content()

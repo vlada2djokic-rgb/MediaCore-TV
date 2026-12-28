@@ -8,13 +8,14 @@ android {
  compileSdk 35
  compileOptions { coreLibraryDesugaringEnabled true; sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget = "17" }
- defaultConfig { minSdk 28; targetSdk 35; applicationId 'rs.mediacore.tv'; versionCode 2; versionName '0.1.1' }
+ defaultConfig { minSdk 28; targetSdk 35; applicationId 'rs.mediacore.tv'; versionCode 3; versionName '0.2.0'; testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner' }
  // The private key stays outside the project. Without it the release gets the development key and its own package name.
  def keyFile = System.getenv('MEDIACORE_KEYSTORE')
  signingConfigs { if (keyFile) release { storeFile file(keyFile); storePassword System.getenv('MEDIACORE_STORE_PASSWORD'); keyAlias System.getenv('MEDIACORE_KEY_ALIAS'); keyPassword System.getenv('MEDIACORE_KEY_PASSWORD') } }
  buildTypes { release { signingConfig keyFile ? signingConfigs.release : signingConfigs.debug; if (!keyFile) { applicationIdSuffix '.test'; versionNameSuffix '-test' } } }
- sourceSets.main { manifest.srcFile 'AndroidManifest.xml'; res.srcDirs=['res']; java.srcDirs=['src'] }
+ sourceSets.main { manifest.srcFile 'AndroidManifest.xml'; res.srcDirs=['res']; java.srcDirs=['src']; assets.srcDirs=['assets'] }
  sourceSets.test.java.srcDirs=['test']
+ sourceSets.androidTest.java.srcDirs=['device']
  testOptions.unitTests.returnDefaultValues=true
  buildFeatures { compose true }
 }
@@ -27,6 +28,8 @@ dependencies {
  implementation 'androidx.media3:media3-exoplayer:1.5.1'
  implementation 'androidx.media3:media3-session:1.5.1'
  implementation 'androidx.media3:media3-exoplayer-hls:1.5.1'
+ androidTestImplementation 'androidx.test:runner:1.6.2'
+ androidTestImplementation 'androidx.test.ext:junit:1.2.1'
  testImplementation 'junit:junit:4.13.2'
  testImplementation 'org.json:json:20240303'
 }

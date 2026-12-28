@@ -172,7 +172,42 @@ public final class Pipes {
   /** Can be saved: video from the highest resolution, then audio from the highest bitrate. */
   public final List<Choice> save;
   public final List<Sub> subs;
-  Media(String t,String a,String i,String c,long s,boolean l,List<Entry> r,List<Choice> p,List<Choice> d,List<Sub> u){title=t;author=a;image=i;channel=valid(c)?c:"";seconds=s;live=l;related=r;play=p;save=d;subs=u;}
+  public final List<Chapter> chapters;
+  /** Pictures shown while the video is searched, or null. */
+  public final Frames frames;
+  Media(String t,String a,String i,String c,long s,boolean l,List<Entry> r,List<Choice> p,List<Choice> d,List<Sub> u,List<Chapter> h,Frames f){chapters=h;frames=f;title=t;author=a;image=i;channel=valid(c)?c:"";seconds=s;live=l;related=r;play=p;save=d;subs=u;}
+ }
+ /** A named part of a video. The start is in milliseconds. */
+ public static final class Chapter{
+  public final String title;
+  public final long start;
+  public Chapter(String t,long s){title=t;start=s;}
+ }
+ /** Small pictures of the whole video, several on each sheet. */
+ public static final class Frames{
+  public final List<String> sheets;
+  public final int width,height,count,columns,rows;
+  /** Milliseconds between two pictures. */
+  public final int each;
+  public Frames(List<String> s,int w,int h,int n,int e,int c,int r){sheets=s;width=w;height=h;count=n;each=e;columns=c;rows=r;}
+  /** Sheet, column and row of the picture at a time, or null. */
+  public int[] at(long ms){
+   if(each<1||count<1||columns<1||rows<1)return null;
+   int i=(int)Math.max(0,Math.min(ms/each,count-1)),sheet=i/(columns*rows),rest=i%(columns*rows);
+   return sheet<sheets.size()?new int[]{sheet,rest%columns,rest/columns}:null;
+  }
+ }
+ static List<Chapter> chapters(List<StreamSegment> all){
+  List<Chapter> out=new ArrayList<>();
+  if(all!=null)for(StreamSegment s:all)if(s.getTitle()!=null&&!s.getTitle().isBlank())out.add(new Chapter(s.getTitle().trim(),s.getStartTimeSeconds()*1000L));
+  // One part is the whole video.
+  return out.size()<2?new ArrayList<>():out;
+ }
+ /** The largest pictures that are still small enough for a television with little memory. */
+ static Frames frames(List<Frameset> all){
+  Frameset best=null;
+  if(all!=null)for(Frameset f:all)if(f.getFrameWidth()<=320&&f.getDurationPerFrame()>0&&!f.getUrls().isEmpty()&&f.getUrls().stream().allMatch(Pipes::valid)&&(best==null||f.getFrameWidth()>best.getFrameWidth()))best=f;
+  return best==null?null:new Frames(best.getUrls(),best.getFrameWidth(),best.getFrameHeight(),best.getTotalCount(),best.getDurationPerFrame(),best.getFramesPerPageX(),best.getFramesPerPageY());
  }
  /** Subtitles in one language, as a WebVTT file. */
  public static final class Sub{
@@ -210,7 +245,7 @@ public final class Pipes {
   if(valid(info.getHlsUrl()))play.add(new Choice("Adaptivni video",info.getHlsUrl(),"m3u8",true,true,0,null));
   for(Choice c:live?choices(info.getVideoStreams(),Collections.emptyList(),info.getAudioStreams()):save)if(c.sound==null)play.add(c);
   List<Entry> related=info.getRelatedItems()==null?new ArrayList<>():collect(info.getRelatedItems());
-  return new Media(info.getName(),info.getUploaderName(),image,info.getUploaderUrl(),info.getDuration(),live,related,play,save,subs(info.getSubtitles()));
+  return new Media(info.getName(),info.getUploaderName(),image,info.getUploaderUrl(),info.getDuration(),live,related,play,save,subs(info.getSubtitles()),live?new ArrayList<>():chapters(info.getStreamSegments()),live?null:frames(info.getPreviewFrames()));
  }
  /** Sound without conversion: a ready MP3, otherwise M4A, which every phone decodes. */
  public static Choice sound(List<Choice> all){

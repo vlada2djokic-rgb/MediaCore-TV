@@ -26,7 +26,7 @@ class App : Application() {
 }
 
 /** An item that was played, with the place where it stopped. */
-data class Seen(val item: Entry, val at: Long, val length: Long) {
+data class Seen(val item: Entry, val at: Long, val length: Long, val time: Long = System.currentTimeMillis()) {
     /** The last minutes are usually credits, so such an item counts as watched. */
     val unfinished get() = length > 0 && at > 15_000 && at < length * 95 / 100
 }
@@ -51,18 +51,21 @@ object Store {
     /** Language of the subtitles, or empty. */
     var subtitles by mutableStateOf(""); private set
     var autoplay by mutableStateOf(true); private set
+    /** What to skip: 0 nothing, 1 advertising, 2 also openings and endings. */
+    var skip by mutableStateOf(1); private set
 
     fun load(from: SharedPreferences) {
         prefs = from
         fun list(name: String) = runCatching { JSONArray(prefs.getString(name, "[]")) }.getOrDefault(JSONArray())
         saved = list("saved").read { it.entry() }
         follows = list("follows").read { it.entry() }
-        history = list("history").read { Seen(it.getJSONObject("item").entry(), it.optLong("at"), it.optLong("length")) }
+        history = list("history").read { Seen(it.getJSONObject("item").entry(), it.optLong("at"), it.optLong("length"), it.optLong("time")) }
         topics = if (prefs.contains("topics")) list("topics").read { Topic(it.getString("title"), it.getString("query"), it.optString("source", Source.VIDEO)) } else defaults
         recent = list("recent").let { a -> List(a.length()) { a.optString(it) } }
         quality = prefs.getInt("quality", 0)
         subtitles = prefs.getString("subtitles", "")!!
         autoplay = prefs.getBoolean("autoplay", true)
+        skip = prefs.getInt("skip", 1)
     }
     private fun put(name: String, value: JSONArray) = prefs.edit().putString(name, value.toString()).apply()
     private fun List<Entry>.array() = JSONArray(map { it.json() })
@@ -77,7 +80,7 @@ object Store {
     fun seen(s: Seen) { history = (listOf(s) + history.filter { it.item.url != s.item.url }).take(200); storeHistory() }
     fun forget(url: String) { history = history.filter { it.item.url != url }; storeHistory() }
     fun clearHistory() { history = emptyList(); storeHistory(); recent = emptyList(); put("recent", JSONArray()) }
-    private fun storeHistory() = put("history", JSONArray(history.map { JSONObject().put("item", it.item.json()).put("at", it.at).put("length", it.length) }))
+    private fun storeHistory() = put("history", JSONArray(history.map { JSONObject().put("item", it.item.json()).put("at", it.at).put("length", it.length).put("time", it.time) }))
 
     fun addTopic(t: Topic) { if (topics.none { it.query.equals(t.query, true) && it.source == t.source }) keepTopics(listOf(t) + topics) }
     fun removeTopic(t: Topic) = keepTopics(topics - t)
@@ -88,6 +91,8 @@ object Store {
     fun chooseQuality(q: Int) { quality = q; prefs.edit().putInt("quality", q).apply() }
     fun chooseSubtitles(code: String) { subtitles = code; prefs.edit().putString("subtitles", code).apply() }
     fun chooseAutoplay(on: Boolean) { autoplay = on; prefs.edit().putBoolean("autoplay", on).apply() }
+
+    fun chooseSkip(level: Int) { skip = level; prefs.edit().putInt("skip", level).apply() }
 
     val defaults = listOf(
         Topic("Muzički spotovi", "official music video"),

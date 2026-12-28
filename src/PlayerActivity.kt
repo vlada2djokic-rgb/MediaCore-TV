@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -26,19 +27,27 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Grows while the key is held, so a long film can be crossed quickly. */
 fun step(repeats: Int): Long = when { repeats < 6 -> 10_000; repeats < 16 -> 30_000; else -> 60_000 }
@@ -71,11 +80,12 @@ class PlayerActivity : ComponentActivity() {
     override fun onStop() {
         stopped = engine?.close() ?: -1
         engine = null
+        HomeRow.refresh()
         super.onStop()
     }
 
     /** Remembers the chosen button while a list is open over it. */
-    private val bar = Page("player")
+    private val bar = Page("player", over = true)
 
     private fun show() { if (!controls) bar.wants = "play"; controls = true; touched = System.currentTimeMillis() }
     private fun closeMenu() { menu = ""; bar.wants = if (controls) bar.focused else null; show() }
@@ -100,8 +110,8 @@ class PlayerActivity : ComponentActivity() {
             KeyEvent.KEYCODE_MEDIA_PLAY -> { if (once) { e.player.play(); show() }; return true }
             KeyEvent.KEYCODE_MEDIA_PAUSE -> { if (once) { e.player.pause(); show() }; return true }
             KeyEvent.KEYCODE_MEDIA_STOP -> { if (once) finish(); return true }
-            KeyEvent.KEYCODE_MEDIA_NEXT -> { if (once) e.next(); return true }
-            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { if (once) e.previous(); return true }
+            KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_CHANNEL_UP -> { if (once) e.next(); return true }
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_CHANNEL_DOWN -> { if (once) e.previous(); return true }
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { if (down) move(e, 1, event.repeatCount); return true }
             KeyEvent.KEYCODE_MEDIA_REWIND -> { if (down) move(e, -1, event.repeatCount); return true }
             KeyEvent.KEYCODE_CAPTIONS -> { if (once && e.item?.kind == Kind.VIDEO) menu = "Titl"; return true }
@@ -114,7 +124,7 @@ class PlayerActivity : ComponentActivity() {
         if (controls || menu.isNotEmpty() || e.state == Engine.State.FAILED) { if (down) bar.moved(event); touched = System.currentTimeMillis(); return super.dispatchKeyEvent(event) }
         when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> { if (once) { e.toggle(); wait = true }; if (event.action == KeyEvent.ACTION_UP && wait) { wait = false; show() } }
-            KeyEvent.KEYCODE_DPAD_LEFT -> if (down) move(e, -1, event.repeatCount)
+            KeyEvent.KEYCODE_DPAD_LEFT -> if (once && e.skipped != null) e.unskip() else if (down) move(e, -1, event.repeatCount)
             KeyEvent.KEYCODE_DPAD_RIGHT -> if (down) move(e, 1, event.repeatCount)
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU -> if (event.action == KeyEvent.ACTION_UP) show()
             else -> return super.dispatchKeyEvent(event)
@@ -142,7 +152,7 @@ class PlayerActivity : ComponentActivity() {
             } else Cover(e)
             when (e.state) {
                 Engine.State.FAILED -> Column(Modifier.background(Color(0xd9141518), RoundedCornerShape(20.dp)).padding(36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    CompositionLocalProvider(LocalPage provides remember(e.item) { Page("failed") }) {
+                    CompositionLocalProvider(LocalPage provides remember(e.item) { Page("failed", over = true) }) {
                         Text(e.reason, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                         Text(item.title, Modifier.padding(top = 6.dp, bottom = 22.dp), color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -155,6 +165,12 @@ class PlayerActivity : ComponentActivity() {
                 else -> if (e.buffering || e.state == Engine.State.LOADING) CircularProgressIndicator(Modifier.size(58.dp), color = paper, strokeWidth = 5.dp)
             }
             val visible = e.state != Engine.State.FAILED
+            AnimatedVisibility(e.skipped != null && !controls && target < 0, Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = 48.dp), fadeIn(), fadeOut()) {
+                Column(Modifier.background(Color(0xe6141518), RoundedCornerShape(14.dp)).padding(20.dp, 12.dp)) {
+                    Text("Preskočeno: ${Skips.names[e.skipped?.kind] ?: "reklama"}", fontWeight = FontWeight.SemiBold)
+                    Text("Strelica levo vraća nazad", color = muted, style = MaterialTheme.typography.bodySmall)
+                }
+            }
             AnimatedVisibility(visible && (controls || target >= 0 || e.state == Engine.State.LOADING && video), Modifier.align(Alignment.BottomCenter), fadeIn(), fadeOut()) { Bottom(e) }
         }
         if (menu.isNotEmpty()) Menu(e)
@@ -183,8 +199,9 @@ class PlayerActivity : ComponentActivity() {
             Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, .35f to Color(0xb3000000), 1f to Color(0xf2000000))).padding(top = 60.dp, bottom = 26.dp)) {
                 if (video) Column(Modifier.padding(horizontal = 48.dp)) {
                     Text(item.title.ifBlank { e.media?.title.orEmpty() }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Text(listOf(item.author.ifBlank { e.media?.author.orEmpty() }, if (e.height > 0) qualityName(e.height) else "").filter { it.isNotBlank() }.joinToString("   •   "), color = muted, maxLines = 1)
+                    Text(listOf(item.author.ifBlank { e.media?.author.orEmpty() }, if (e.height > 0) qualityName(e.height) else "", e.chapters.lastOrNull { it.start <= e.position }?.title.orEmpty()).filter { it.isNotBlank() }.joinToString("   •   "), color = muted, maxLines = 1)
                 }
+                if (target >= 0) Glance(e, target)
                 Timeline(e, Modifier.padding(horizontal = 48.dp, vertical = 12.dp))
                 if (controls) {
                     Row(Modifier.padding(horizontal = 48.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
@@ -195,6 +212,7 @@ class PlayerActivity : ComponentActivity() {
                         Knob("save", if (Store.isSaved(item.url)) Icons.Heart else Icons.HeartEmpty, "Sačuvaj", on = Store.isSaved(item.url), showTitle = false) { Store.save(item) }
                         if (video) {
                             if (!e.live) Knob("subtitles", Icons.Subtitles, "Titl", on = Store.subtitles.isNotEmpty() && e.media?.subs?.any { it.code == Store.subtitles } == true) { menu = "Titl" }
+                            if (e.chapters.isNotEmpty()) Knob("chapters", Icons.Queue, "Poglavlja") { menu = "Poglavlja" }
                             Knob("quality", Icons.Settings, if (Store.quality == 0) "Kvalitet" else qualityName(Store.quality)) { menu = "Kvalitet" }
                             if (!e.live) Knob("speed", Icons.Speed, if (e.speed == 1f) "Brzina" else speedName(e.speed), on = e.speed != 1f) { menu = "Brzina" }
                         }
@@ -227,6 +245,27 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /** A small picture and the chapter of the chosen place, above the line. */
+    @Composable private fun Glance(e: Engine, at: Long) = BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 48.dp)) {
+        val frames = e.media?.frames
+        val place = frames?.at(at)
+        val chapter = e.chapters.lastOrNull { it.start <= at }?.title.orEmpty()
+        if (place == null && chapter.isEmpty()) return@BoxWithConstraints
+        val address = place?.let { frames.sheets[it[0]] }.orEmpty()
+        // The last sheet stays until the next one arrives, so the picture does not blink.
+        var sheet by remember(e.item) { mutableStateOf<Pair<String, ImageBitmap>?>(null) }
+        LaunchedEffect(address) { if (address.isNotEmpty()) withContext(Dispatchers.IO) { Images.load(address, 4096) }?.let { sheet = address to it.asImageBitmap() } }
+        val width = 232.dp
+        val x = ((maxWidth - 120.dp) * (at.toFloat() / maxOf(1, e.length)) + 60.dp - width / 2).coerceIn(0.dp, maxWidth - width)
+        Column(Modifier.offset(x = x).width(width), horizontalAlignment = Alignment.CenterHorizontally) {
+            val ready = sheet?.takeIf { it.first == address }?.second
+            if (place != null) Canvas(Modifier.fillMaxWidth().aspectRatio(16 / 9f).clip(RoundedCornerShape(10.dp)).background(panel)) {
+                if (ready != null) drawImage(ready, IntOffset(place[1] * frames.width, place[2] * frames.height), IntSize(frames.width, frames.height), dstSize = IntSize(size.width.toInt(), size.height.toInt()))
+            }
+            if (chapter.isNotEmpty()) Text(chapter, Modifier.padding(top = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+
     @Composable private fun Timeline(e: Engine, modifier: Modifier) = Row(modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
         if (e.live) { Box(Modifier.background(love, RoundedCornerShape(5.dp)).padding(horizontal = 9.dp, vertical = 2.dp)) { Text("UŽIVO", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold) }; return@Row }
         val at = if (target >= 0) target else e.position
@@ -237,6 +276,11 @@ class PlayerActivity : ComponentActivity() {
         Box(Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x55ffffff))) {
             Box(Modifier.fillMaxHeight().fillMaxWidth((e.buffered.toFloat() / total).coerceIn(0f, 1f)).background(Color(0x55ffffff)))
             Box(Modifier.fillMaxHeight().fillMaxWidth((at.toFloat() / total).coerceIn(0f, 1f)).background(accent))
+            // Skipped parts are red and chapters are divided by gaps.
+            if (e.length > 0) Canvas(Modifier.fillMaxSize()) {
+                e.skips.forEach { s -> drawRect(love, Offset(size.width * s.from / e.length, 0f), Size(size.width * (s.to - s.from) / e.length, size.height)) }
+                e.chapters.drop(1).forEach { c -> drawRect(Color.Black, Offset(size.width * c.start / e.length - 1.5.dp.toPx(), 0f), Size(3.dp.toPx(), size.height)) }
+            }
         }
         Text(clock(length))
     }
@@ -255,6 +299,10 @@ class PlayerActivity : ComponentActivity() {
                 Line("none", "Bez titla", on = chosen.isEmpty(), first = chosen.isEmpty()) { Store.chooseSubtitles(""); close(); e.reload() }
                 subs.forEach { s -> Line("s|${s.code}", s.name.replaceFirstChar { it.uppercase() } + if (s.auto) " (automatski)" else "", on = s.code == chosen, first = s.code == chosen) { Store.chooseSubtitles(s.code); close(); e.reload() } }
                 if (subs.isEmpty()) Text("Ovaj video nema titlove.", Modifier.padding(14.dp), color = muted)
+            }
+            "Poglavlja" -> {
+                val now = e.chapters.indexOfLast { it.start <= e.position }
+                e.chapters.forEachIndexed { i, c -> Line("c$i", "${clock(c.start)}   ${c.title}", on = i == now, first = i == maxOf(0, now)) { e.seek(c.start); close() } }
             }
             "Brzina" -> listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { s -> Line("v$s", speedName(s), on = s == e.speed, first = s == e.speed) { e.changeSpeed(s); close() } }
         }

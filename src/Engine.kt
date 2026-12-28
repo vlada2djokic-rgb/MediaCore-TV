@@ -95,6 +95,13 @@ class Engine(private val context: Context, private val scope: CoroutineScope, pr
     var height by mutableStateOf(0); private set
     var cues by mutableStateOf(""); private set
     var speed by mutableStateOf(1f); private set
+    /** Parts that viewers marked as advertising. */
+    var skips by mutableStateOf(listOf<Skip>()); private set
+    /** The part that was just skipped. The left arrow returns to it. */
+    var skipped by mutableStateOf<Skip?>(null); private set
+    private val kept = HashSet<Skip>()
+    private var marks: Job? = null
+    val chapters get() = media?.chapters.orEmpty()
     val live get() = item?.kind == Kind.RADIO || media?.live == true
 
     private val http = DefaultHttpDataSource.Factory().setUserAgent(Pipes.USER_AGENT).setConnectTimeoutMs(12_000).setReadTimeoutMs(15_000).setAllowCrossProtocolRedirects(false)
@@ -126,6 +133,7 @@ class Engine(private val context: Context, private val scope: CoroutineScope, pr
                 buffered = player.bufferedPosition
                 length = player.duration.takeIf { it != C.TIME_UNSET && !live } ?: 0
                 if (playing && ++ticks % 20 == 0) remember()
+                if (playing) skip()
             }
         }
     }
@@ -137,12 +145,32 @@ class Engine(private val context: Context, private val scope: CoroutineScope, pr
         separate = false
         media = null
         item = e
+        skips = emptyList()
+        skipped = null
+        kept.clear()
+        marks?.cancel()
+        marks = null
         cues = ""
         height = 0
         length = 0
         buffered = 0
         load(if (at >= 0) at else Store.at(e.url))
     }
+
+    private fun skip() {
+        val e = item ?: return
+        if (e.kind != Kind.VIDEO || length <= 0 || Store.skip == 0) return
+        // The marks belong to one cut of the video, so its exact length has to be known first.
+        if (marks == null) { val total = length; marks = scope.launch { skips = withContext(Dispatchers.IO) { runCatching { Skips.ask(e.url, total, Store.skip) }.getOrDefault(emptyList()) } } }
+        val part = skips.at(position, kept) ?: return
+        skipped = part
+        seek(part.to)
+        scope.launch { delay(6000); if (skipped === part) skipped = null }
+    }
+    /** Shows the skipped part after all. */
+    fun unskip() { val part = skipped ?: return; kept += part; skipped = null; seek(part.from) }
+    /** Reads the marks again after a change in the settings. */
+    fun skipAgain() { marks?.cancel(); marks = null; skips = emptyList(); skipped = null }
 
     private fun load(at: Long) {
         val e = item ?: return

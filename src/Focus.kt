@@ -44,7 +44,9 @@ import rs.mediacore.alpha.Pipes.Entry
  * One page with the place where the remote stopped. A page that is shown again gets the focus back on the same item.
  * [wants] names the item that should take the focus when it appears; [FIRST] is any item marked as the first one.
  */
-class Page(val tab: String, val item: Entry? = null) {
+class Page(val tab: String, val item: Entry? = null, private val over: Boolean = false) {
+    /** A page under an open panel waits with the focus until the panel closes. */
+    val covered get() = !over && Nav.covered
     var focused = ""
     var wants by mutableStateOf<String?>(FIRST)
     val list = LazyListState()
@@ -78,7 +80,7 @@ val LocalPage = staticCompositionLocalOf { Page("") }
     val requester = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(if (focused) grow else 1f, label = "focus")
-    val wanted = page.wants.let { it != null && (it == id || it == Page.FIRST && first) }
+    val wanted = !page.covered && page.wants.let { it != null && (it == id || it == Page.FIRST && first) }
     if (wanted) LaunchedEffect(Unit) {
         withFrameNanos { }
         if (runCatching { requester.requestFocus() }.isSuccess) page.wants = null

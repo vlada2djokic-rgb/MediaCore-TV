@@ -55,7 +55,7 @@ fun ComponentActivity.fullScreen() {
 /** The open pages. The player is a separate activity, so the page under it keeps its place. */
 object Nav {
     class Tab(val name: String, val icon: ImageVector)
-    val tabs = listOf(Tab("Početna", Icons.Home), Tab("Pretraga", Icons.Search), Tab("Muzika", Icons.Note), Tab("Biblioteka", Icons.Library), Tab("Podešavanja", Icons.Settings))
+    val tabs = listOf(Tab("Početna", Icons.Home), Tab("Pretraga", Icons.Search), Tab("Radio", Icons.Radio), Tab("Biblioteka", Icons.Library), Tab("Podešavanja", Icons.Settings))
     private val roots = tabs.associate { it.name to Page(it.name) }
     private var stack by mutableStateOf(listOf(roots.getValue("Početna")))
     /** The last pressed key was the left arrow, the only way into the main menu. */
@@ -124,7 +124,7 @@ class Main : ComponentActivity() {
                     when {
                         page.item != null -> Listing(page, page.item)
                         page.tab == "Pretraga" -> SearchPage(page)
-                        page.tab == "Muzika" -> MusicPage(page)
+                        page.tab == "Radio" -> RadioPage(page)
                         page.tab == "Biblioteka" -> LibraryPage(page)
                         page.tab == "Podešavanja" -> SettingsPage(page)
                         else -> HomePage(page)
@@ -152,7 +152,7 @@ class Main : ComponentActivity() {
 /** A dimmed large picture of the focused item. */
 @Composable private fun Behind(page: Page) {
     var shown by remember { mutableStateOf<Entry?>(null) }
-    val next = page.shown.takeIf { page.item == null && (page.tab == "Početna" || page.tab == "Muzika") }
+    val next = page.shown.takeIf { page.item == null && page.tab == "Početna" }
     // Wait until the remote stops, so a fast move does not load every picture on the way.
     LaunchedEffect(next) { delay(350); shown = next }
     Box(Modifier.fillMaxSize(), Alignment.TopEnd) {

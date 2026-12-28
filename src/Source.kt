@@ -17,7 +17,9 @@ import rs.mediacore.alpha.Pipes
 import rs.mediacore.alpha.Pipes.Entry
 import rs.mediacore.alpha.Pipes.Found
 import java.io.ByteArrayOutputStream
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
 import javax.net.ssl.HttpsURLConnection
 
 /** Kinds of items. The first three come from [Pipes]. */
@@ -33,22 +35,22 @@ object Kind {
 
 object Source {
     const val VIDEO = "YouTube"
-    const val SONGS = Pipes.SONGS
-    const val SOUNDCLOUD = "SoundCloud"
     const val RADIO = "Radio"
     /** Radio stations of one country. The query is its two letter code. */
     const val COUNTRY = "Radio države"
-    val all = listOf(VIDEO, SONGS, SOUNDCLOUD, RADIO)
+    const val GENRE = "Radio žanr"
+    /** What can be searched. */
+    val all = listOf(VIDEO, RADIO)
+    /** Why the last request failed, short, for the message on the screen. */
+    var reason = ""; private set
 
     fun find(source: String, query: String): Found = when (source) {
         RADIO -> Found("", stations("name=${Uri.encode(query)}"), null)
         COUNTRY -> Found("", stations("countrycode=${Uri.encode(query)}"), null)
-        SONGS, SOUNDCLOUD -> songs(Pipes.search(source, query))
+        GENRE -> Found("", stations("tag=${Uri.encode(query)}"), null)
         else -> Pipes.search(source, query)
     }
-    /** Channels and playlists of these sources stay as they are. Their items are songs. */
-    private fun songs(f: Found): Found = Found(f.name, f.items.map { if (it.kind == Kind.VIDEO) it.copy(Kind.SONG) else it }, f.more?.let { more -> Pipes.More { songs(more.load()) } })
-    fun open(e: Entry): Found = Pipes.open(e).let { if (e.url.contains("soundcloud.com")) songs(it) else it }
+    fun open(e: Entry): Found = Pipes.open(e)
 
     private fun stations(filter: String) = JSONArray(String(download("https://de1.api.radio-browser.info/json/stations/search?hidebroken=true&is_https=true&limit=60&order=clickcount&reverse=true&$filter"))).stations()
 
@@ -70,7 +72,13 @@ object Source {
 
     /** Runs a request off the main thread. Returns null when the source does not answer. */
     suspend fun <T> ask(what: () -> T): T? = withContext(Dispatchers.IO) {
-        try { what() } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w("MediaCoreTV", "Source failed", e); null } catch (e: LinkageError) { Log.w("MediaCoreTV", "Source failed", e); null }
+        try { what() } catch (e: CancellationException) { throw e } catch (e: Exception) { failed(e) } catch (e: LinkageError) { failed(e) }
+    }
+    private fun failed(e: Throwable): Nothing? {
+        Log.w("MediaCoreTV", "Source failed", e)
+        val from = generateSequence(e) { it.cause }.last()
+        reason = when { Pipes.reason(e) == "captcha" -> "YouTube odbija zahteve"; from is UnknownHostException -> "nema interneta"; from is SocketTimeoutException -> "spora veza"; else -> from.javaClass.simpleName }
+        return null
     }
 }
 
@@ -98,7 +106,7 @@ class Shelf(val id: String, val title: String, val removable: Topic? = null, pri
         scope.launch {
             try {
                 val found = Source.ask(load)
-                if (found != null) { items = found; time = System.currentTimeMillis() } else if (items == null) failed = true
+                if (found != null) { Log.i("MediaCoreTV", "Row $id: ${found.size}"); items = found; time = System.currentTimeMillis() } else if (items == null) failed = true
             } finally { busy = false }
         }
     }
@@ -119,14 +127,17 @@ object Shelves {
             mix(lists)
         }
     }
-    val music = listOf(
-        Topic("Domaći hitovi", "domaći hitovi", Source.SONGS),
-        Topic("Svetski hitovi", "top hits", Source.SONGS),
-        Topic("Radio Srbije", "RS", Source.COUNTRY),
-        Topic("Rok", "rock classics", Source.SONGS),
-        Topic("Elektronska", "electronic dance", Source.SONGS),
-        Topic("Za opuštanje", "chill acoustic", Source.SONGS),
-        Topic("Popularne radio stanice", "", Source.RADIO),
+    val radio = listOf(
+        Topic("Srbija", "RS", Source.COUNTRY),
+        Topic("Bosna i Hercegovina", "BA", Source.COUNTRY),
+        Topic("Hrvatska", "HR", Source.COUNTRY),
+        Topic("Najslušanije u svetu", "", Source.RADIO),
+        Topic("Pop", "pop", Source.GENRE),
+        Topic("Rok", "rock", Source.GENRE),
+        Topic("Osamdesete", "80s", Source.GENRE),
+        Topic("Elektronska", "dance", Source.GENRE),
+        Topic("Džez", "jazz", Source.GENRE),
+        Topic("Klasična", "classical", Source.GENRE),
     )
 }
 fun <T> mix(lists: List<List<T>>): List<T> = (0 until (lists.maxOfOrNull { it.size } ?: 0)).flatMap { i -> lists.mapNotNull { it.getOrNull(i) } }

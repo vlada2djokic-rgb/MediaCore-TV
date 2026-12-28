@@ -1,15 +1,15 @@
 # MediaCore TV
 
-Aplikacija za Android TV i Google TV: video bez reklama preko celog ekrana, uz muziku i radio. Pravi se posebno od [MediaCore](https://github.com/vlada2djokic-rgb/MediaCore) za telefon, za daljinski i veliki ekran.
+Aplikacija za Android TV i Google TV: video bez reklama preko celog ekrana, uz radio stanice. Pravi se posebno od [MediaCore](https://github.com/vlada2djokic-rgb/MediaCore) za telefon, za daljinski i veliki ekran.
 
-**Ovo je probna verzija (0.1.0).** Još nema objavljenog izdanja.
+**Ovo je probna verzija (0.1.1).** Još nema objavljenog izdanja.
 
 ## Šta ima
 
 - **Početna** sa redovima videa: nastavi gledanje, novo na kanalima koje pratiš i teme koje biraš
-- **Pretraga** YouTube-a, YouTube Music-a, SoundCloud-a i radio stanica, tastaturom ili glasom ako ga uređaj podržava
+- **Pretraga** YouTube-a i radio stanica, tastaturom ili glasom ako ga uređaj podržava
 - **Plejer** sa kvalitetom do 4K, titlovima, brzinom i redom sledećih snimaka
-- **Muzika** i radio, dok je aplikacija na ekranu
+- **Radio** po državama i žanrovima, dok je aplikacija na ekranu
 - **Biblioteka**: sačuvano, kanali koje pratiš i istorija, samo na ovom uređaju
 - Kad nestane interneta, video čeka i sam se nastavi
 

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Starts the app on an Android TV emulator of the given version and checks that YouTube can be read there.
+set -euo pipefail
+api=$1
+export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+image="system-images;android-$api;android-tv;x86"
+app=rs.mediacore.tv.test
+sudo chown "$USER" /dev/kvm
+yes | sdkmanager --install emulator platform-tools "$image" > sdk-setup.log || { tail -20 sdk-setup.log; exit 1; }
+export ANDROID_AVD_HOME="$HOME/.android/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+echo no | avdmanager create avd --name tv --package "$image" --device tv_1080p --force
+emulator @tv -no-snapshot -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -cores 2 -memory 2560 > emulator.log 2>&1 &
+pid=$!
+trap 'kill "$pid" || true' EXIT
+timeout 180 adb wait-for-device
+for i in $(seq 1 120); do [[ "$(timeout 5 adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break; sleep 2; done
+kill -0 "$pid" || { tail -40 emulator.log; exit 1; }
+timeout 120 adb install -r build/outputs/apk/release/*.apk
+shot() { adb exec-out screencap -p > "tv-$api-$1.png" || true; }
+say() { echo "::notice title=Android TV API $api::$1"; }
+adb logcat -c || true
+adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -n $app/rs.mediacore.tv.Main
+for i in $(seq 1 45); do adb logcat -d -s MediaCoreTV:V | grep -qE 'Row YouTube:.*: [1-9]' && break; sleep 2; done
+sleep 4
+shot home
+say "Rows: $(adb logcat -d -s MediaCoreTV:V | grep -c 'Row YouTube:' || true). First: $(adb logcat -d -s MediaCoreTV:V | grep -m1 -o 'Row YouTube:.*' | tr -d '\r' || true)"
+adb shell input keyevent 23
+playing=
+for i in $(seq 1 20); do
+  sleep 2
+  adb shell dumpsys media_session | grep -A20 "package=$app" | grep -qE 'state=(PLAYING\()?3' && { playing=yes; break; }
+done
+sleep 4
+shot player
+log=$(adb logcat -d -s MediaCoreTV:V AndroidRuntime:E)
+echo "$log" | tail -60
+if [[ -n "$playing" ]]; then say "The video plays."; else echo "::warning title=Android TV API $api::The video did not start. $(echo "$log" | grep -oE '[A-Za-z.]+(Exception|Error)[^)]{0,120}' | tail -1 | tr -d '\r')"; fi
+# A missing function is a mistake in the build. No answer from YouTube on a build server is not.
+if echo "$log" | grep -qE 'NoSuchMethodError|NoClassDefFoundError|NoSuchFieldError|FATAL EXCEPTION'; then echo "::error title=Android TV API $api::$(echo "$log" | grep -m1 -E 'NoSuchMethodError|NoClassDefFoundError|NoSuchFieldError|FATAL EXCEPTION' | tr -d '\r')"; exit 1; fi
+if ! echo "$log" | grep -qE 'Row YouTube:.*: [1-9]'; then echo "::warning title=Android TV API $api::YouTube rows are empty."; fi

@@ -72,9 +72,9 @@ private val edge = 40.dp
     }
 }
 
-@Composable fun Main.MusicPage(page: Page) = Column(Modifier.fillMaxSize()) {
+@Composable fun Main.RadioPage(page: Page) = Column(Modifier.fillMaxSize()) {
     About(page.shown, Modifier.padding(start = side, end = edge, top = 30.dp).height(120.dp))
-    Rows(page) { itemsIndexed(Shelves.music, key = { _, t -> t.source + t.query }) { i, t -> ShelfRow(page, Shelves.of(t), i == 0) } }
+    Rows(page) { itemsIndexed(Shelves.radio, key = { _, t -> t.source + t.query }) { i, t -> ShelfRow(page, Shelves.of(t), i == 0) } }
 }
 
 @Composable fun Main.LibraryPage(page: Page) {
@@ -125,7 +125,7 @@ private fun width(e: Entry) = if (e.kind == Kind.VIDEO || e.kind == Kind.LIST) 2
     RowOf(page, shelf.id, shelf.title) {
         when {
             items != null -> itemsIndexed(items, key = { _, e -> e.url }) { i, e -> ItemCard(shelf.id, e, width(e), first && i == 0, { Nav.menu = e }) { choose(e, items) } }
-            shelf.failed -> item("failed") { Knob("${shelf.id}|retry", Icons.Retry, "Izvor ne odgovara. Pokušaj ponovo", first = first) { Shelves.retry() } }
+            shelf.failed -> item("failed") { Knob("${shelf.id}|retry", Icons.Retry, "Izvor ne odgovara (${Source.reason}). Pokušaj ponovo", first = first) { Shelves.retry() } }
             else -> items(5) { i ->
                 if (i == 0) Choice("${shelf.id}|wait", {}, first = first, onFocus = { held = true }) { Box(Modifier.size(224.dp, 126.dp).background(panel)) }
                 else Box(Modifier.size(224.dp, 126.dp).background(panel, RoundedCornerShape(12.dp)))
@@ -200,7 +200,7 @@ private val opened = HashMap<Page, Results>()
     // The results stay while the page is open, also under another page.
     val results = remember(page) { opened.getOrPut(page) { opened.keys.retainAll { it.item != null }; Results(App.scope).also { it.load { Source.open(e) } } } }
     val title = e.title.ifBlank { results.name }
-    if (results.failed) { Message(Icons.Retry, "Izvor trenutno ne odgovara", "Proveri internet pa pokušaj ponovo.", "Pokušaj ponovo") { results.retry() }; return }
+    if (results.failed) { Message(Icons.Retry, "Izvor trenutno ne odgovara", "Razlog: ${Source.reason}. Proveri internet pa pokušaj ponovo.", "Pokušaj ponovo") { results.retry() }; return }
     Grid(page, results, true) {
         Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 6.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
@@ -247,7 +247,7 @@ object Finder {
             if (Finder.shown.isNotEmpty() && Finder.source == Source.VIDEO && Store.topics.none { it.query.equals(t.query, true) }) Knob("topic", Icons.Add, "Dodaj na početnu") { Store.addTopic(t); page.wants = "source|${Source.VIDEO}" }
         }
         when {
-            Finder.results.failed -> Message(Icons.Retry, "Izvor trenutno ne odgovara", "Proveri internet pa pokušaj ponovo.", "Pokušaj ponovo") { Finder.results.retry() }
+            Finder.results.failed -> Message(Icons.Retry, "Izvor trenutno ne odgovara", "Razlog: ${Source.reason}. Proveri internet pa pokušaj ponovo.", "Pokušaj ponovo") { Finder.results.retry() }
             Finder.shown.isEmpty() -> Column(Modifier.padding(start = side, end = edge, top = 22.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                 if (Store.recent.isNotEmpty()) Text("Nedavne pretrage", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Store.recent.forEach { q -> Knob("recent|$q", Icons.History, q) { Finder.query = q; Finder.search(page) } }
@@ -278,7 +278,7 @@ object Finder {
         decorationBox = { inner ->
             Row(Modifier.background(panel, shape).then(if (focused) Modifier.border(3.dp, paper, shape) else Modifier).height(50.dp).padding(horizontal = 18.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 Icon(Icons.Search, null, Modifier.size(22.dp), tint = muted)
-                Box(Modifier.weight(1f)) { if (Finder.query.isEmpty()) Text("Film, spot, pesma ili kanal", color = muted); inner() }
+                Box(Modifier.weight(1f)) { if (Finder.query.isEmpty()) Text("Video, kanal ili radio stanica", color = muted); inner() }
             }
         })
 }

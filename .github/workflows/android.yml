@@ -27,3 +27,29 @@ jobs:
           path: build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 7
+  # Older televisions lack functions that newer Android has, so the finished APK is started on them.
+  television:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [28, 30]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: MediaCore-TV-test
+          path: build/outputs/apk/release
+      - name: Start on Android TV
+        run: bash ci/tv.sh ${{ matrix.api }}
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tv-${{ matrix.api }}
+          path: tv-*.png
+          retention-days: 7

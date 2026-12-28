@@ -6,11 +6,18 @@ export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/c
 image="system-images;android-$api;android-tv;x86"
 app=rs.mediacore.tv.test
 sudo chown "$USER" /dev/kvm
-yes | sdkmanager --install emulator platform-tools "$image" > sdk-setup.log || { tail -20 sdk-setup.log; exit 1; }
+trap 'echo "::error title=Android TV API $api::Line $LINENO failed. $(tail -n 3 "$log_now" | tr -d "\r" | tr "\n" " ")"' ERR
+log_now=sdk-setup.log
+# "yes" ends with an error when sdkmanager stops reading, and that is fine.
+{ yes 2>/dev/null || true; } | sdkmanager --install emulator platform-tools "$image" > sdk-setup.log 2>&1
 export ANDROID_AVD_HOME="$HOME/.android/avd"
 mkdir -p "$ANDROID_AVD_HOME"
-echo no | avdmanager create avd --name tv --package "$image" --device tv_1080p --force
-emulator @tv -no-snapshot -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -cores 2 -memory 2560 > emulator.log 2>&1 &
+log_now=avd.log
+echo no | avdmanager create avd --name tv --package "$image" --device tv_1080p --force --path "$ANDROID_AVD_HOME/tv.avd" > avd.log 2>&1
+printf "avd.ini.encoding=UTF-8\npath=%s\ntarget=android-%s\n" "$ANDROID_AVD_HOME/tv.avd" "$api" > "$ANDROID_AVD_HOME/tv.ini"
+log_now=emulator.log
+adb start-server
+emulator @tv -no-snapshot -no-window -no-audio -gpu swiftshader -no-boot-anim -cores 2 -memory 2560 > emulator.log 2>&1 &
 pid=$!
 trap 'kill "$pid" || true' EXIT
 timeout 180 adb wait-for-device

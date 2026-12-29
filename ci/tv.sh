@@ -44,6 +44,10 @@ adb logcat -c || true
 adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -n $app/rs.mediacore.tv.Main
 for i in $(seq 1 45); do adb logcat -d -s MediaCoreTV:V | grep -qE 'Row YouTube:.*: [1-9]' && break; sleep 2; done
 sleep 4
+# The first screen asks who is watching.
+shot who
+adb shell input keyevent 23
+sleep 4
 shot home
 say "Rows: $(adb logcat -d -s MediaCoreTV:V | grep -c 'Row YouTube:' || true). First: $(adb logcat -d -s MediaCoreTV:V | grep -m1 -o 'Row YouTube:.*' | tr -d '\r' || true)"
 adb forward tcp:8765 tcp:8765

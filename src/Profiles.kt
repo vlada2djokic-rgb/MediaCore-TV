@@ -49,6 +49,8 @@ data class Day(val date: String, val used: Long = 0, val extra: Long = 0) {
 object Profiles {
     private val prefs: SharedPreferences by lazy { App.app.getSharedPreferences("app", 0) }
     private val first = Profile("", "Moj profil")
+    /** Watches without a trace: nothing is written, and everything is forgotten after another choice. It is not in the list, because it cannot be changed. */
+    val visitor = Profile("guest", "Gost")
     var all by mutableStateOf(listOf(first)); private set
     var current by mutableStateOf(first); private set
     /** The question who is watching is open. */
@@ -61,19 +63,24 @@ object Profiles {
     var day by mutableStateOf(Day("")); private set
 
     val child get() = current.child
+    val guest get() = current.id == visitor.id
     val children get() = all.filter { it.child }
     val closable get() = chosen
 
     fun load() {
         all = runCatching { JSONArray(prefs.getString("profiles", "[]")).read { it.profile() } }.getOrDefault(emptyList()).distinctBy { it.id }.takeIf { l -> l.any { !it.child } } ?: listOf(first)
         open(all.find { it.id == prefs.getString("profile", "") } ?: all.first { !it.child })
-        // A child stays in its own profile. Everybody else is asked, when there is a choice.
-        asking = all.size > 1 && !child
-        chosen = !asking
+        // Every start begins with the question. A child cannot answer for an adult, because that needs the PIN.
+        asking = true
+        chosen = false
     }
+    /** The app closes. If it opens again before Android ends it, it has to look like a new start. */
+    fun leave() { if (guest) open(all.first { !it.child }); chosen = false; asking = true; next = null; Nav.reset(); Finder.reset(); Images.clear() }
+    /** Never for a guest. */
     private fun file(p: Profile) = App.app.getSharedPreferences(if (p.id.isEmpty()) "tv" else "tv-${p.id}", 0)
     private fun open(p: Profile) {
         current = p
+        if (p.id == visitor.id) { Store.load(null); day = Day(""); return }
         Store.load(file(p))
         day = file(p).let { Day(it.getString("day", "")!!, it.getLong("used", 0), it.getLong("extra", 0)) }.on(today())
     }
@@ -84,8 +91,9 @@ object Profiles {
     /** An adult has to prove it when there is a child in the house, unless another adult is already watching. */
     fun locked(p: Profile) = !p.child && Pin.exists && children.isNotEmpty() && !(chosen && !child)
     fun enter(p: Profile) {
-        prefs.edit().putString("profile", p.id).apply()
-        if (p.id != current.id) { HomeRow.refresh(); open(p); Nav.reset(); Finder.reset() }
+        if (p.id != visitor.id) prefs.edit().putString("profile", p.id).apply()
+        // Two guests in a row are two different people.
+        if (p.id != current.id || guest) { HomeRow.refresh(); if (guest) Images.clear(); open(p); Nav.reset(); Finder.reset() }
         chosen = true
         asking = false
         Nav.closeMenu()
@@ -100,7 +108,7 @@ object Profiles {
     }
     /** After a longer break somebody else could be at the television. */
     fun paused() { away = SystemClock.elapsedRealtime() }
-    fun resumed() { if (away > 0 && SystemClock.elapsedRealtime() - away > 30 * 60_000 && all.size > 1 && !child) { chosen = false; asking = true }; away = 0 }
+    fun resumed() { if (away > 0 && SystemClock.elapsedRealtime() - away > 30 * 60_000) { chosen = false; asking = true }; away = 0 }
 
     fun add(child: Boolean): Profile {
         val names = all.map { it.name }
@@ -216,15 +224,21 @@ object Pin {
         // The focus may leave only into the panel with digits.
         Column(Modifier.focusProperties { exit = { if (locked == null) FocusRequester.Cancel else FocusRequester.Default } }.focusGroup(), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("Ko gleda?", Modifier.padding(bottom = 34.dp), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-                Profiles.all.forEach { p ->
-                    Column(Modifier.width(132.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Choice("p|${p.id}", { if (Profiles.locked(p)) locked = p else Profiles.enter(p) }, first = p.id == Profiles.current.id, corner = 66.dp, label = p.name) {
-                            Box(Modifier.size(132.dp).background(plain(p.name + p.id)), Alignment.Center) { Text(p.name.take(1).uppercase(), fontSize = 52.sp, fontWeight = FontWeight.Bold) }
+            val everybody = Profiles.all + Profiles.visitor
+            // Nine people fit in one row only with smaller circles.
+            val size = if (everybody.size <= 5) 132.dp else 84.dp
+            Row(horizontalArrangement = Arrangement.spacedBy(if (everybody.size <= 5) 28.dp else 18.dp)) {
+                everybody.forEach { p ->
+                    Column(Modifier.width(size), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Choice("p|${p.id}", { if (Profiles.locked(p)) locked = p else Profiles.enter(p) }, first = p.id == Profiles.current.id, corner = size / 2, label = p.name) {
+                            Box(Modifier.size(size).background(if (p.id == Profiles.visitor.id) Color(0xff3a3d43) else plain(p.name + p.id)), Alignment.Center) {
+                                if (p.id == Profiles.visitor.id) Icon(Icons.Person, null, Modifier.size(size * .5f), tint = paper) else Text(p.name.take(1).uppercase(), fontSize = if (everybody.size <= 5) 52.sp else 34.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                         Text(p.name, Modifier.padding(top = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                         if (p.child) Text("Dečji", color = muted, style = MaterialTheme.typography.bodySmall)
                         else if (Profiles.locked(p)) Icon(Icons.Lock, "Traži PIN", Modifier.padding(top = 4.dp).size(16.dp), tint = muted)
+                        else if (p.id == Profiles.visitor.id) Text("Bez istorije", color = muted, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -257,6 +271,7 @@ object Pin {
 
 @Composable fun ProfileSettings() {
     fun edit(p: Profile) { Nav.panel(p.name) { ProfilePanel(p.id) } }
+    if (Profiles.guest) { Text("Gledaš kao gost. Istorija, pretrage i izmene se ne čuvaju, a profile ne možeš da menjaš.", color = muted, style = MaterialTheme.typography.bodySmall); Knob("switch", Icons.Person, "Promeni profil") { Profiles.ask() }; return }
     Text("Svako ima svoju početnu, istoriju i kanale. Dečji profil prikazuje samo kanale koje odobriš.", color = muted, style = MaterialTheme.typography.bodySmall)
     Profiles.all.chunked(4).forEach { part -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { part.forEach { p -> Knob("profile|${p.id}", if (p.child) Icons.Lock else Icons.Person, p.name, on = p.id == Profiles.current.id, first = p.id == Profiles.all[0].id) { edit(p) } } } }
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

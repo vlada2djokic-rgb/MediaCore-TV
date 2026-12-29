@@ -42,7 +42,6 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import rs.mediacore.alpha.Pipes.Entry
 
@@ -91,8 +90,27 @@ object Nav {
 }
 
 class Main : ComponentActivity() {
+    companion object { private var alive = 0 }
+    private var leaving = false
+    /** Closes the app and gives all its memory back. Android alone would keep the process for a faster return. */
+    fun leave() { leaving = true; finishAndRemoveTask() }
+    override fun onDestroy() {
+        super.onDestroy()
+        alive--
+        if (!isFinishing) return
+        Profiles.leave()
+        if (!leaving) return
+        App.scope.launch {
+            // The settings are already written: Android waits for them in onStop.
+            withContext(Dispatchers.IO) { Updates.atExit() }
+            delay(400)
+            // The person opened the app again in the meantime.
+            if (alive == 0) android.os.Process.killProcess(android.os.Process.myPid())
+        }
+    }
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        alive++
         if (state == null) wish(intent)
         fullScreen()
         setContent { Theme { Screen() } }
@@ -138,7 +156,10 @@ class Main : ComponentActivity() {
     // A television has no touch screen, but some boxes start in touch mode and then nothing can take the focus.
     LaunchedEffect(Unit) { modes.requestInputMode(InputMode.Keyboard) }
     val page = Nav.page
-    BackHandler(Profiles.asking || Nav.panel != null || Updates.offered != null || Nav.menu != null || Nav.deep || page.tab != "Početna") { if (Profiles.asking) { if (Profiles.closable) Profiles.dismiss() else finish() } else if (Nav.menu != null || Nav.panel != null) Nav.closeMenu() else if (Updates.offered != null) Updates.later() else if (Nav.deep) Nav.back() else Nav.go("Početna") }
+    // One press too many must not close the app.
+    var sure by remember { mutableStateOf(false) }
+    LaunchedEffect(sure) { if (sure) { delay(3000); sure = false } }
+    BackHandler { if (Profiles.asking) { if (Profiles.closable) Profiles.dismiss() else leave() } else if (Nav.menu != null || Nav.panel != null) Nav.closeMenu() else if (Updates.offered != null) Updates.later() else if (Nav.deep) Nav.back() else if (page.tab != "Početna") Nav.go("Početna") else if (sure) leave() else sure = true }
     Box(Modifier.fillMaxSize().background(back)) {
         CompositionLocalProvider(LocalPage provides page) {
             Behind(page)
@@ -164,6 +185,7 @@ class Main : ComponentActivity() {
         Nav.panel?.let { p -> key(p) { SidePanel(p.title) { p.content() } } }
         if (Nav.menu == null && Nav.panel == null && !Profiles.asking && !Profiles.child) Updates.offered?.let { UpdatePanel(it) }
         if (Profiles.asking) Gate()
+        else if (sure) Text("Pritisni Nazad još jednom za izlaz", Modifier.align(Alignment.BottomCenter).padding(bottom = 36.dp).background(Color(0xf52a2c31), androidx.compose.foundation.shape.RoundedCornerShape(22.dp)).padding(22.dp, 11.dp), style = MaterialTheme.typography.titleSmall)
     }
 }
 
@@ -198,7 +220,7 @@ class Main : ComponentActivity() {
 }
 
 /** The main menu. It is narrow until the remote enters it. */
-@Composable private fun Rail(page: Page) {
+@Composable private fun Main.Rail(page: Page) {
     var open by remember { mutableStateOf(false) }
     val width by animateDpAsState(if (open) 208.dp else 76.dp, label = "rail")
     val focus = LocalFocusManager.current
@@ -225,7 +247,7 @@ class Main : ComponentActivity() {
                 // Return to the item the remote came from, not to the nearest one.
                 step == 0 -> { if (page.focused.isEmpty()) focus.moveFocus(FocusDirection.Right) else page.wants = page.focused; true }
                 // The open menu lies over the page, so the nearest control below could be a part of the page.
-                else -> { val names = Nav.tabs.map { "tab|${it.name}" } + (if (Profiles.all.size > 1) listOf("tab|") else emptyList()); names.getOrNull(names.indexOf(menu.focused) + step)?.let { menu.wants = it }; true }
+                else -> { val names = Nav.tabs.map { "tab|${it.name}" } + "tab|" + "exit"; names.getOrNull(names.indexOf(menu.focused) + step)?.let { menu.wants = it }; true }
             }
         }.padding(horizontal = 14.dp), Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
         Nav.tabs.forEach { t ->
@@ -239,12 +261,18 @@ class Main : ComponentActivity() {
                 }
             }
         }
-        if (Profiles.all.size > 1) CompositionLocalProvider(LocalPage provides menu) {
+        CompositionLocalProvider(LocalPage provides menu) {
             Choice("tab|", { Profiles.ask() }, Modifier.fillMaxWidth(), corner = 14.dp, grow = 1f, label = "Promeni profil") { focused ->
                 Row(Modifier.fillMaxWidth().background(if (focused) paper else Color.Transparent).height(48.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     val p = Profiles.current
                     Box(Modifier.size(28.dp).background(plain(p.name + p.id), androidx.compose.foundation.shape.CircleShape), Alignment.Center) { Text(p.name.take(1).uppercase(), color = paper, style = MaterialTheme.typography.labelLarge) }
                     if (open) Text(p.name, Modifier.padding(start = 12.dp), color = if (focused) ink else paper, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                }
+            }
+            Choice("exit", { leave() }, Modifier.fillMaxWidth(), corner = 14.dp, grow = 1f, label = "Izađi iz aplikacije") { focused ->
+                Row(Modifier.fillMaxWidth().background(if (focused) paper else Color.Transparent).height(48.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Exit, null, Modifier.size(24.dp), tint = if (focused) ink else paper)
+                    if (open) Text("Izađi", Modifier.padding(start = 14.dp), color = if (focused) ink else paper, maxLines = 1, style = MaterialTheme.typography.titleSmall)
                 }
             }
         }
@@ -264,7 +292,7 @@ class Main : ComponentActivity() {
         if (e.kind == Kind.CHANNEL) Line("m|follow", if (Store.isFollowed(e.url)) "Prestani da pratiš" else "Prati kanal", Icons.Bell) { Store.follow(e); Nav.closeMenu() }
         else Line("m|save", if (Store.isSaved(e.url)) "Ukloni iz sačuvanog" else "Sačuvaj", Icons.Heart) { Store.save(e); Nav.closeMenu() }
         if (e.channel.isNotEmpty()) Line("m|channel", "Kanal: ${e.author}", Icons.Library) { Nav.menu = null; Nav.open(Entry(e.author, e.channel, Kind.CHANNEL, "", "")) }
-        if (channel != null) Profiles.children.forEach { p ->
+        if (channel != null && !Profiles.guest) Profiles.children.forEach { p ->
             val yes = Profiles.changes.let { Profiles.approved(p).any { it.url == channel.url } }
             Line("m|child|${p.id}", if (yes) "Zabrani kanal za: ${p.name}" else "Odobri kanal za: ${p.name}", Icons.Lock, on = yes) { Profiles.approve(p, channel); Nav.closeMenu() }
         }

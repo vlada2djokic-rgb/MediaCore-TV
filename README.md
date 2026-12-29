@@ -2,7 +2,7 @@
 
 Aplikacija za Android TV i Google TV: video bez reklama preko celog ekrana, uz radio stanice. Pravi se posebno od [MediaCore](https://github.com/vlada2djokic-rgb/MediaCore) za telefon, za daljinski i veliki ekran.
 
-Preuzmi APK sa stranice [Releases](https://github.com/vlada2djokic-rgb/MediaCore-TV/releases/latest). Radi na Androidu 9 i novijem. Sledeće verzije aplikacija nudi sama.
+Preuzmi APK sa stranice [Releases](https://github.com/vlada2djokic-rgb/MediaCore-TV/releases/latest). Radi na Androidu 9 i novijem. Sledeće verzije aplikacija preuzima sama.
 
 ## Šta ima
 
@@ -12,6 +12,9 @@ Preuzmi APK sa stranice [Releases](https://github.com/vlada2djokic-rgb/MediaCore
 - **Preskakanje reklama unutar snimka** prema bazi [SponsorBlock](https://sponsor.ajay.app) (CC BY-NC-SA 4.0). Servisu se šalju samo prva četiri znaka otiska, pa ne saznaje koji snimak gledaš
 - **Moj program**: snimci iz izabranih tema i kanala, jedan za drugim, kao TV kanal
 - **Profili**, i dečji profil sa odobrenim kanalima, PIN-om i dnevnim vremenom
+- **Gost** gleda bez istorije: ništa što radi ne upisuje se na uređaj
+- **Izađi** zatvara aplikaciju i oslobađa svu njenu memoriju, a sledeće pokretanje počinje izborom korisnika
+- **Automatsko ažuriranje** sa GitHub-a, u Podešavanjima
 - **Telefon** kao daljinski i tastatura, i „Pusti na TV-u” iz MediaCore-a
 - **Radio** po državama i žanrovima, dok je aplikacija na ekranu
 - **Biblioteka**: sačuvano, kanali koje pratiš i istorija, samo na ovom uređaju

@@ -22,6 +22,7 @@ class DeviceTest {
             Pin.set("1234")
             assertTrue(Pin.exists); assertFalse(Pin.check("1111")); assertTrue(Pin.check("1234"))
             val adult = Profiles.current
+            Profiles.enter(adult)
             val child = Profiles.add(true)
             Profiles.approve(child, Entry("Kanal", "https://www.youtube.com/channel/UC1", Kind.CHANNEL, "", ""))
             assertFalse("another adult is watching", Profiles.locked(adult))
@@ -34,6 +35,27 @@ class DeviceTest {
             assertEquals(listOf(adult), Profiles.all)
         }
         c.getSharedPreferences("app", 0).edit().clear().commit()
+    }
+    @Test fun guestLeavesNothing() {
+        val files = java.io.File(c.applicationInfo.dataDir, "shared_prefs")
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val adult = Profiles.all.first()
+            Profiles.enter(adult); Store.clearHistory(); Store.seen(seen("mine", 1)); Store.chooseQuality(720)
+            Profiles.enter(Profiles.visitor)
+            assertTrue(Profiles.guest); assertFalse(Profiles.visitor in Profiles.all)
+            assertEquals("a guest does not see the others", 0, Store.history.size); assertEquals(0, Store.quality)
+            Store.seen(seen("secret", 2)); Store.searched("secret"); Store.save(seen("secret", 2).item); Store.chooseQuality(480)
+            assertEquals(0, Store.history.size + Store.recent.size); assertEquals("until the guest leaves", 1, Store.saved.size)
+            Profiles.enter(Profiles.visitor)
+            assertEquals("the next guest", 0, Store.saved.size)
+            Profiles.leave()
+            assertTrue("asked again", Profiles.asking); assertFalse(Profiles.closable); assertFalse(Profiles.guest)
+            Profiles.enter(adult)
+            assertEquals("mine", Store.history.single().item.url.substringAfterLast('/')); assertEquals(720, Store.quality); assertTrue(Store.saved.isEmpty())
+            Store.chooseQuality(0); Store.clearHistory()
+        }
+        c.getSharedPreferences("app", 0).edit().commit(); c.getSharedPreferences("tv", 0).edit().commit()
+        assertFalse(files.listFiles().orEmpty().any { "guest" in it.name || "secret" in it.readText() })
     }
     @Test fun codeForThePhoneIsDrawn() = qr("http://192.168.1.20:8765/#k=abcdefghijklmnopqrstuvwxyz").let { assertTrue(it.width > 20); assertEquals(it.width, it.height) }
 

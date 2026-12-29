@@ -152,6 +152,7 @@ object Phones : Application.ActivityLifecycleCallbacks {
                 Nav.search(o.getString("text").take(200))
             }
             "library" -> {
+                if (Profiles.guest) return no("Na TV-u gleda gost, a njegova biblioteka se ne čuva. Izaberi svoj profil.")
                 val n = Store.receive(o.optJSONArray("saved").items(), o.optJSONArray("follows").items(), o.optJSONArray("lists")?.read { it.getString("name").take(100) to it.optJSONArray("items").items() }.orEmpty())
                 return JSONObject().put("added", n)
             }

@@ -19,6 +19,8 @@ class App : Application() {
         Profiles.load()
         Phones.start(this)
     }
+    /** The whole app left the screen, so its pictures only take memory from others. */
+    override fun onTrimMemory(level: Int) { super.onTrimMemory(level); if (level >= TRIM_MEMORY_UI_HIDDEN) Images.clear() }
     companion object {
         lateinit var app: App
             private set
@@ -39,9 +41,10 @@ fun JSONObject.entry() = Entry(optString("title"), getString("url"), getString("
 fun <T> JSONArray.read(make: (JSONObject) -> T): List<T> = (0 until length()).mapNotNull { i -> runCatching { make(getJSONObject(i)) }.getOrNull() }
 fun Entry.copy(kind: String) = Entry(title, url, kind, author, image, seconds, channel)
 
-/** Everything the app remembers. All of it stays on the device. */
+/** Everything the app remembers. All of it stays on the device, and what a guest does is never written. */
 object Store {
-    private lateinit var prefs: SharedPreferences
+    private var prefs: SharedPreferences? = null
+    private fun write(change: SharedPreferences.Editor.() -> Unit) { prefs?.edit()?.apply(change)?.apply() }
     var saved by mutableStateOf(listOf<Entry>()); private set
     var follows by mutableStateOf(listOf<Entry>()); private set
     var history by mutableStateOf(listOf<Seen>()); private set
@@ -60,23 +63,24 @@ object Store {
     var length by mutableStateOf(0); private set
     var muted by mutableStateOf(setOf<String>()); private set
 
-    fun load(from: SharedPreferences) {
+    /** @param from null for a guest, who starts with the default settings */
+    fun load(from: SharedPreferences?) {
         prefs = from
-        fun list(name: String) = runCatching { JSONArray(prefs.getString(name, "[]")) }.getOrDefault(JSONArray())
+        fun list(name: String) = runCatching { JSONArray(from?.getString(name, "[]") ?: "[]") }.getOrDefault(JSONArray())
         saved = list("saved").read { it.entry() }
         follows = list("follows").read { it.entry() }
         history = list("history").read { Seen(it.getJSONObject("item").entry(), it.optLong("at"), it.optLong("length"), it.optLong("time")) }
-        topics = if (prefs.contains("topics")) list("topics").read { Topic(it.getString("title"), it.getString("query"), it.optString("source", Source.VIDEO)) } else defaults
+        topics = if (from?.contains("topics") == true) list("topics").read { Topic(it.getString("title"), it.getString("query"), it.optString("source", Source.VIDEO)) } else defaults
         lists = list("lists").read { it.getString("name") to it.getJSONArray("items").read { e -> e.entry() } }
         recent = list("recent").let { a -> List(a.length()) { a.optString(it) } }
-        quality = prefs.getInt("quality", 0)
-        subtitles = prefs.getString("subtitles", "")!!
-        autoplay = prefs.getBoolean("autoplay", true)
-        skip = prefs.getInt("skip", 1)
-        length = prefs.getInt("length", 0)
-        muted = prefs.getStringSet("muted", emptySet())!!.toSet()
+        quality = from?.getInt("quality", 0) ?: 0
+        subtitles = from?.getString("subtitles", "").orEmpty()
+        autoplay = from?.getBoolean("autoplay", true) ?: true
+        skip = from?.getInt("skip", 1) ?: 1
+        length = from?.getInt("length", 0) ?: 0
+        muted = from?.getStringSet("muted", emptySet()).orEmpty().toSet()
     }
-    private fun put(name: String, value: JSONArray) = prefs.edit().putString(name, value.toString()).apply()
+    private fun put(name: String, value: JSONArray) = write { putString(name, value.toString()) }
     private fun List<Entry>.array() = JSONArray(map { it.json() })
 
     fun isSaved(url: String) = saved.any { it.url == url }
@@ -98,7 +102,7 @@ object Store {
 
     fun at(url: String) = history.find { it.item.url == url }?.takeIf { it.unfinished }?.at ?: 0L
     fun progress(url: String) = history.find { it.item.url == url }?.let { if (it.length > 0) (it.at.toFloat() / it.length).coerceIn(0f, 1f) else 0f } ?: 0f
-    fun seen(s: Seen) { history = (listOf(s) + history.filter { it.item.url != s.item.url }).take(200); storeHistory() }
+    fun seen(s: Seen) { if (prefs == null) return; history = (listOf(s) + history.filter { it.item.url != s.item.url }).take(200); storeHistory() }
     fun forget(url: String) { history = history.filter { it.item.url != url }; storeHistory() }
     fun clearHistory() { history = emptyList(); storeHistory(); recent = emptyList(); put("recent", JSONArray()) }
     private fun storeHistory() = put("history", JSONArray(history.map { JSONObject().put("item", it.item.json()).put("at", it.at).put("length", it.length).put("time", it.time) }))
@@ -108,15 +112,15 @@ object Store {
     fun resetTopics() = keepTopics(defaults)
     private fun keepTopics(next: List<Topic>) { topics = next; put("topics", JSONArray(next.map { JSONObject().put("title", it.title).put("query", it.query).put("source", it.source) })) }
 
-    fun searched(q: String) { recent = (listOf(q) + recent.filter { !it.equals(q, true) }).take(12); put("recent", JSONArray(recent)) }
-    fun chooseQuality(q: Int) { quality = q; prefs.edit().putInt("quality", q).apply() }
-    fun chooseSubtitles(code: String) { subtitles = code; prefs.edit().putString("subtitles", code).apply() }
-    fun chooseAutoplay(on: Boolean) { autoplay = on; prefs.edit().putBoolean("autoplay", on).apply() }
+    fun searched(q: String) { if (prefs == null) return; recent = (listOf(q) + recent.filter { !it.equals(q, true) }).take(12); put("recent", JSONArray(recent)) }
+    fun chooseQuality(q: Int) { quality = q; write { putInt("quality", q) } }
+    fun chooseSubtitles(code: String) { subtitles = code; write { putString("subtitles", code) } }
+    fun chooseAutoplay(on: Boolean) { autoplay = on; write { putBoolean("autoplay", on) } }
 
-    fun chooseSkip(level: Int) { skip = level; prefs.edit().putInt("skip", level).apply() }
+    fun chooseSkip(level: Int) { skip = level; write { putInt("skip", level) } }
 
-    fun chooseLength(i: Int) { length = i; prefs.edit().putInt("length", i).apply() }
-    fun mute(id: String) { muted = if (id in muted) muted - id else muted + id; prefs.edit().putStringSet("muted", muted).apply() }
+    fun chooseLength(i: Int) { length = i; write { putInt("length", i) } }
+    fun mute(id: String) { muted = if (id in muted) muted - id else muted + id; write { putStringSet("muted", muted) } }
 
     val defaults = listOf(
         Topic("Muzički spotovi", "official music video"),

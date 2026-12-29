@@ -12,6 +12,8 @@ object Images {
 
     fun cached(address: String, size: Int): Bitmap? = memory.get("$size $address")
 
+    fun clear() = memory.evictAll()
+
     /** Call from a background thread. */
     fun load(address: String, size: Int): Bitmap? {
         cached(address, size)?.let { return it }
@@ -40,6 +42,8 @@ object Images {
         val file = File(folder, name)
         if (file.length() > 0) return file.readBytes()
         val data = Source.download(address, 4_000_000)
+        // Pictures would show what a guest was looking at.
+        if (Profiles.guest) return data
         val temp = File.createTempFile("img", null, folder)
         temp.writeBytes(data)
         temp.renameTo(file)

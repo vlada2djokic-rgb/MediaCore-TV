@@ -28,8 +28,8 @@ object HomeRow {
 
     /** Brings the row in line with the history. Boxes without a television provider have no such row. */
     fun refresh() {
-        // Everybody at the television sees this row, so a child adds nothing to it and removes nothing from it.
-        if (Profiles.child && on) return
+        // Everybody at the television sees this row, so a child or a guest adds nothing to it and removes nothing from it.
+        if ((Profiles.child || Profiles.guest) && on) return
         val profile = Profiles.current.id
         val all = Profiles.all.map { it.id }
         val wanted = if (on) Store.history.filter { it.unfinished }.take(LIMIT) else emptyList()

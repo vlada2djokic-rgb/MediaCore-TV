@@ -316,10 +316,7 @@ object Finder {
     Head("Početni ekran TV-a")
     Knob("row", Icons.Play, if (HomeRow.on) "Započeti snimci se prikazuju" else "Započeti snimci se ne prikazuju", on = HomeRow.on) { HomeRow.choose(!HomeRow.on) }
     Head("Ažuriranje")
-    val release = Updates.found
-    if (!Updates.possible) Text("Probna verzija se ne ažurira sama.", color = muted, style = MaterialTheme.typography.bodySmall)
-    else if (release != null) Knob("update", Icons.Download, "Instaliraj verziju ${release.version}") { Updates.offer() }
-    else Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { Knob("update", Icons.Retry, "Proveri sada") { Updates.check(true) }; Text(Updates.message, color = muted) }
+    UpdateSettings()
     Head("Redovi na početnoj")
     Text("Izaberi red da ga ukloniš. Nov red dodaješ iz pretrage.", color = muted, style = MaterialTheme.typography.bodySmall)
     Store.topics.chunked(3).forEach { part -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { part.forEach { t -> Knob("t|${t.query}", Icons.Close, t.title) { Store.removeTopic(t); page.wants = "reset" } } } }

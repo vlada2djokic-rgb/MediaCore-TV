@@ -58,7 +58,11 @@ for i in $(seq 1 20); do
 done
 sleep 4
 shot player
-log=$(adb logcat -d -s MediaCoreTV:V AndroidRuntime:E)
+# The emulator's own programs crash too, for example its live channels app. Only lines of this app count.
+mine() { awk -v app="$app" '{ line[NR] = $0; if ($0 ~ /AndroidRuntime/ && index($0, "Process: " app ",")) ours[$3] = 1 } END { for (i = 1; i <= NR; i++) { split(line[i], f, " "); if (line[i] !~ /AndroidRuntime/ || f[3] in ours) print line[i] } }'; }
+all=$(adb logcat -d -s MediaCoreTV:V AndroidRuntime:E)
+log=$(mine <<< "$all")
+[[ "$all" == "$log" ]] || { echo "Crashes of other programs:"; grep AndroidRuntime <<< "$all" | grep -E 'FATAL|Process:' || true; }
 echo "$log" | tail -60
 if [[ -n "$playing" ]]; then say "The video plays."; else echo "::warning title=Android TV API $api::The video did not start. $(echo "$log" | grep -oE '[A-Za-z.]+(Exception|Error)[^)]{0,120}' | tail -1 | tr -d '\r')"; fi
 # A missing function is a mistake in the build. No answer from YouTube on a build server is not.

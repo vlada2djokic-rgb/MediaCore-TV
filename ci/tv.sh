@@ -51,8 +51,15 @@ sleep 4
 shot home
 say "Rows: $(adb logcat -d -s MediaCoreTV:V | grep -c 'Row YouTube:' || true). First: $(adb logcat -d -s MediaCoreTV:V | grep -m1 -o 'Row YouTube:.*' | tr -d '\r' || true)"
 adb forward tcp:8765 tcp:8765
-hello=$(curl -s -m 10 http://127.0.0.1:8765/hello || true)
-curl -s -m 10 http://127.0.0.1:8765/ | grep -q 'id="search"' && grep -q session <<< "$hello" || { echo "::error title=Android TV API $api::The page for the phone does not open."; exit 1; }
+# The whole answer is read first: grep in a pipe would stop curl in the middle, and that counts as an error.
+opened=
+for i in 1 2 3; do
+  hello=$(curl -s -m 10 http://127.0.0.1:8765/hello || true)
+  web=$(curl -s -m 10 http://127.0.0.1:8765/ || true)
+  [[ "$hello" == *session* && "$web" == *'id="search"'* && "$web" == *'</html>'* ]] && { opened=yes; break; }
+  sleep 3
+done
+[[ -n "$opened" ]] || { echo "::error title=Android TV API $api::The page for the phone does not open. Received ${#hello} and ${#web} characters."; exit 1; }
 say "The page for the phone opens."
 adb shell input keyevent 23
 playing=

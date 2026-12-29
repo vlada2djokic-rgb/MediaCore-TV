@@ -150,6 +150,7 @@ class TvTest {
     }
 
     @Test fun heldArrowMovesFaster() = assertEquals(listOf(10_000L, 30_000L, 60_000L), listOf(0, 6, 16).map(::step))
+    @Test fun smallTelevisionKeepsLessInMemory() = assertEquals(listOf(16, 16, 38, 48), listOf(budget(256, true), budget(64, false), budget(192, false), budget(512, false)).map { it / 1024 / 1024 })
     @Test fun time() = assertEquals(listOf("0:00", "1:05", "1:01:01"), listOf(0L, 65_000L, 3_661_000L).map(::clock))
     @Test fun largePictureHasAKnownAddress() {
         assertEquals("https://i.ytimg.com/vi/aqz-KE-bpKQ/maxresdefault.jpg", Images.larger("https://i.ytimg.com/vi/aqz-KE-bpKQ/hq720.jpg?sqp=x", 1280))

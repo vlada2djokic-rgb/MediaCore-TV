@@ -1,6 +1,11 @@
-## MediaCore TV 0.4.0
+## MediaCore TV 0.4.1
 
 Prvo objavljeno izdanje: YouTube bez reklama i radio stanice, napravljeno za daljinski i veliki ekran.
+
+### Ispravka
+
+- „Automatski” kvalitet ide najviše do 1080p, u formatu H.264. Ranije je na 4K televizoru mogao da izabere i 4K, 60 sličica ili HDR, što može da preoptereti uređaj. 4K i dalje možeš da izabereš ručno.
+- Aplikacija drži manje videa u memoriji, prema mogućnostima uređaja.
 
 ### Novo od probne verzije
 

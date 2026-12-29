@@ -1,5 +1,6 @@
 package rs.mediacore.tv
 
+import android.app.ActivityManager
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -16,6 +17,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
@@ -65,12 +67,19 @@ object Queue {
 val qualities = listOf(0, 2160, 1440, 1080, 720, 480)
 fun qualityName(q: Int) = when (q) { 0 -> "Automatski"; 2160 -> "4K"; else -> "${q}p" }
 
+/** The highest picture of the automatic choice. The adaptive stream itself goes up to 4K at 60 frames and HDR, which can overload a television. */
+const val AUTO = 1080
+/** How many bytes of a video may wait in memory. The player's own limit of about 140 MB is too much for a small television. */
+fun budget(heapMb: Int, low: Boolean) = (if (low) 16 else (heapMb / 5).coerceIn(16, 48)) * 1024 * 1024
+
+private fun budget(c: Context) = c.getSystemService(ActivityManager::class.java).let { budget(it.memoryClass, it.isLowRamDevice) }
+
 /** What to give to the player: one address, or a picture and a sound apart. */
 data class Plan(val main: String, val hls: Boolean, val sound: String? = null)
 
 /**
- * The adaptive stream follows the connection, so it is used whenever its best picture is enough. YouTube has resolutions
- * above 1080p, and some items without an adaptive stream, only as separate files.
+ * The adaptive stream follows the connection, so it is used up to 1080p. A chosen higher resolution comes from separate
+ * files, and so do items without an adaptive stream.
  * @param separate the adaptive stream did not work
  */
 fun choose(play: List<Pipes.Choice>, save: List<Pipes.Choice>, kind: String, quality: Int, separate: Boolean = false): Plan? {
@@ -80,7 +89,7 @@ fun choose(play: List<Pipes.Choice>, save: List<Pipes.Choice>, kind: String, qua
         return Plan(best.url, best.hls)
     }
     val adaptive = play.firstOrNull { it.video && it.hls }
-    val limit = if (quality == 0) 1080 else quality
+    val limit = if (quality == 0) AUTO else quality
     val files = save.filter { it.video && !it.hls }
     val file = if (limit > 1080) files.filter { it.quality in 1081..limit }.maxByOrNull { it.quality } else null
     if (file != null) return Plan(file.url, false, file.sound?.url)
@@ -125,7 +134,8 @@ class Engine(private val context: Context, private val scope: CoroutineScope, pr
     }
     private val sources = DefaultMediaSourceFactory(data)
     val player: ExoPlayer = ExoPlayer.Builder(context)
-        .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(30_000, 60_000, 1500, 3000).build())
+        .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(30_000, 60_000, 1500, 3000)
+            .setTargetBufferBytes(budget(context)).build())
         .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_NETWORK).build()
     /** For the voice assistant and the buttons on headphones. */
@@ -241,7 +251,9 @@ class Engine(private val context: Context, private val scope: CoroutineScope, pr
     /** Applies the chosen quality to the adaptive stream. */
     private fun limit() {
         val q = Store.quality
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setMaxVideoSize(Int.MAX_VALUE, if (q == 0) Int.MAX_VALUE else q).setMinVideoSize(0, if (q == 0) 0 else q)
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setMaxVideoSize(Int.MAX_VALUE, if (q == 0) AUTO else q).setMinVideoSize(0, if (q == 0) 0 else q)
+            // Every television decodes H.264 in hardware. VP9 comes in 10 bits too, and some decoders fail on it.
+            .setPreferredVideoMimeType(MimeTypes.VIDEO_H264)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, Store.subtitles.isEmpty()).build()
     }
 
@@ -264,9 +276,14 @@ class Engine(private val context: Context, private val scope: CoroutineScope, pr
     }
     fun retry() { attempts = 0; load(position) }
 
+    /** The pictures that the player may switch between, for the log. */
+    override fun onTracksChanged(tracks: Tracks) {
+        val may = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.flatMap { g -> (0 until g.length).filter { g.isTrackSelected(it) }.map { g.getTrackFormat(it) } }.maxByOrNull { it.height } ?: return
+        android.util.Log.i("MediaCoreTV", "Best picture ${may.width}x${may.height} ${may.codecs}, memory ${budget(context) / 1024 / 1024} MB")
+    }
     override fun onPlayerError(error: PlaybackException) = failed(error)
     override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying; if (isPlaying && state == State.TIME) player.pause() }
-    override fun onVideoSizeChanged(v: VideoSize) { if (v.height > 0) { ratio = v.width * v.pixelWidthHeightRatio / v.height; height = v.height } }
+    override fun onVideoSizeChanged(v: VideoSize) { if (v.height > 0) { android.util.Log.i("MediaCoreTV", "Picture ${v.width}x${v.height} ${player.videoFormat?.sampleMimeType}"); ratio = v.width * v.pixelWidthHeightRatio / v.height; height = v.height } }
     override fun onCues(group: CueGroup) { cues = group.cues.mapNotNull { it.text?.toString() }.joinToString("\n").trim() }
     override fun onPlaybackStateChanged(s: Int) {
         buffering = s == Player.STATE_BUFFERING

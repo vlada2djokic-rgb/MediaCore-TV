@@ -21,14 +21,19 @@ emulator @tv -no-snapshot -no-window -no-audio -gpu swiftshader -no-boot-anim -c
 pid=$!
 trap 'kill "$pid" || true' EXIT
 timeout 180 adb wait-for-device
-for i in $(seq 1 120); do [[ "$(timeout 5 adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break; sleep 2; done
+booted=
+for i in $(seq 1 180); do [[ "$(timeout 5 adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && { booted=yes; break; }; sleep 2; done
+[[ -n "$booted" ]] || { echo "::error title=Android TV API $api::The emulator did not start in time."; exit 1; }
 kill -0 "$pid" || { tail -40 emulator.log; exit 1; }
-timeout 120 adb install -r build/outputs/apk/release/*.apk
+# Right after the start the emulator can be too busy to install anything, so one more try is allowed.
+put() { log_now=install.log; timeout 150 adb install -r "$1" > install.log 2>&1 || { cat install.log; echo "Trying once more"; sleep 20; timeout 150 adb install -r "$1" > install.log 2>&1; }; }
+for i in $(seq 1 30); do timeout 5 adb shell pm path android 2>/dev/null | grep -q package && break; sleep 2; done
+put build/outputs/apk/release/*.apk
 shot() { adb exec-out screencap -p > "tv-$api-$1.png" || true; }
 say() { echo "::notice title=Android TV API $api::$1"; }
 # Tests of parts that exist only on a television: its home screen row, profiles and the code for the phone.
 log_now=device.log
-for f in check/debug/*.apk check/androidTest/debug/*.apk; do timeout 120 adb install -r "$f"; done
+for f in check/debug/*.apk check/androidTest/debug/*.apk; do put "$f"; done
 timeout 120 adb shell am instrument -w rs.mediacore.tv.check/androidx.test.runner.AndroidJUnitRunner > device.log 2>&1 || true
 cat device.log
 grep -q '^OK (' device.log || { echo "::error title=Android TV API $api::$(grep -m3 -E '^[0-9]+\)|Error|Exception|failed' device.log | tr -d '\r' | tr '\n' ' ')"; exit 1; }

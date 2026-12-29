@@ -5,8 +5,20 @@ on:
 permissions:
   contents: write
 jobs:
+  # The app updates itself, and Android accepts an update only with the same key. A release without it must not go out.
+  key:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Look for the signing key
+        env:
+          READY: ${{ secrets.MEDIACORE_KEYSTORE_BASE64 != '' && secrets.MEDIACORE_STORE_PASSWORD != '' && secrets.MEDIACORE_KEY_ALIAS != '' && secrets.MEDIACORE_KEY_PASSWORD != '' }}
+        run: |
+          if [ "$READY" != true ]; then echo "::error title=Signing key::Add the four MEDIACORE secrets to this repository, then run the failed jobs again."; exit 1; fi
   # The same checks as on main, with the player on an emulator. Nothing is published when they fail.
   check:
+    needs: key
     permissions:
       contents: read
     uses: ./.github/workflows/android.yml

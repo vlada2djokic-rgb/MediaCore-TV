@@ -44,9 +44,9 @@ class DeviceTest {
         assertEquals(setOf("|https://a.b/1", "|https://a.b/2"), HomeRow.known(c).keys)
         HomeRow.write(c, listOf(seen("1", 3000)))
         assertEquals("|https://a.b/1" to 3000L, HomeRow.known(c).entries.single().let { it.key to it.value.time })
-        // The person removes the item on the home screen.
-        c.contentResolver.update(ContentUris.withAppendedId(Row.CONTENT_URI, HomeRow.known(c).values.single().row), ContentValues().apply { put(Row.COLUMN_BROWSABLE, 0) }, null, null)
-        if (!HomeRow.known(c).values.single().visible) {
+        // The person removes the item on the home screen. Most televisions allow only the home screen itself to do that.
+        val removed = runCatching { c.contentResolver.update(ContentUris.withAppendedId(Row.CONTENT_URI, HomeRow.known(c).values.single().row), ContentValues().apply { put(Row.COLUMN_BROWSABLE, 0) }, null, null) }.isSuccess
+        if (removed && !HomeRow.known(c).values.single().visible) {
             HomeRow.write(c, listOf(seen("1", 3000)))
             assertFalse("stays removed", HomeRow.known(c).values.single().visible)
             HomeRow.write(c, listOf(seen("1", 4000)))
